@@ -181,7 +181,7 @@ let
     wrapQtAppsHook = crossQtWrap;
     hostQt = native.qt6.qtbase;
     rustTarget = armCross.stdenv.hostPlatform.rust.rustcTarget;
-    inherit (arm) qt6 libglvnd vulkan-headers ffmpeg yt-dlp gallery-dl curl coreutils openssh;
+    inherit (arm) qt6 libglvnd vulkan-headers ffmpeg yt-dlp gallery-dl curl coreutils openssh python3;
   };
 in {
   codex = crossCodex;

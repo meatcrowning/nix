@@ -3,7 +3,7 @@
 # which passes the x86 Qt as hostQt and book's Rust target.
 { lib, stdenv, src, root, peer, cmake, cargo, rustc, cargoSetupHook, importCargoLock,
   wrapQtAppsHook, qt6, libglvnd, vulkan-headers, ffmpeg, yt-dlp, gallery-dl, curl,
-  coreutils, openssh, hostQt ? null, rustTarget ? null, classic ? false }:
+  coreutils, openssh, python3, hostQt ? null, rustTarget ? null, classic ? false }:
 let
   cross = hostQt != null;
 in
@@ -11,6 +11,7 @@ stdenv.mkDerivation {
   pname = if classic then "saves-classic" else "saves";
   version = "0-${src.shortRev or "dirty"}";
   inherit src;
+  patches = lib.optional classic ./saves-classic-popup.patch;
   cargoDeps = importCargoLock { lockFile = "${src}/Cargo.lock"; };
   nativeBuildInputs = [ cmake cargo rustc cargoSetupHook wrapQtAppsHook ];
   buildInputs = [ qt6.qtbase qt6.qtmultimedia qt6.qtsvg libglvnd vulkan-headers ];
@@ -32,6 +33,43 @@ stdenv.mkDerivation {
     substituteInPlace "$out/share/applications/saves-classic.desktop" \
       --replace-fail 'Name=Saves' 'Name=Saves Classic' \
       --replace-fail '/bin/saves' '/bin/saves-classic'
+  '';
+  postConfigure = lib.optionalString (classic && !cross) ''
+    cp ${./saves-classic-popup-test.cpp} ../native/popup-test.cpp
+    cat >> ../CMakeLists.txt <<'EOF'
+add_executable(saves-popup-test native/popup-test.cpp native/mpris.h)
+set_target_properties(saves-popup-test PROPERTIES AUTOMOC ON)
+add_dependencies(saves-popup-test saves-rust)
+target_compile_definitions(saves-popup-test PRIVATE SAVES_ROOT="/nonexistent-saves-test-root")
+get_target_property(SAVES_TEST_LIBS saves LINK_LIBRARIES)
+target_link_libraries(saves-popup-test PRIVATE ''${SAVES_TEST_LIBS})
+EOF
+    cmake ..
+  '';
+  doCheck = classic && !cross;
+  checkPhase = lib.optionalString (classic && !cross) ''
+    runHook preCheck
+    export QT_QPA_PLATFORM=offscreen
+    export PULSE_SERVER=unix:/nonexistent-saves-test-pulse PIPEWIRE_REMOTE=nonexistent-saves-test-pipewire
+    unset DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
+    source ${../tools/lib/session-guard.sh}
+    sg_require_offscreen
+    testRoot=$(mktemp -d)
+    trap 'rm -rf "$testRoot"' EXIT
+    export XDG_CONFIG_HOME="$testRoot/config" XDG_CACHE_HOME="$testRoot/cache"
+    export XDG_DATA_HOME="$testRoot/share" XDG_RUNTIME_DIR="$testRoot/runtime"
+    mkdir -p "$XDG_RUNTIME_DIR" "$testRoot/data"
+    chmod 700 "$XDG_RUNTIME_DIR"
+    export SAVES_TEST_ROOT="$testRoot"
+    export SAVES_CLIPFILE_PYTHON=${python3}/bin/python3
+    export SAVES_CLIPFILE="$testRoot/clipboard-stub.py"
+    cat > "$SAVES_CLIPFILE" <<'EOF'
+import json, os, sys
+with open(os.environ["SAVES_TEST_ROOT"] + "/copied.json", "w") as f:
+    json.dump(sys.argv[1:], f)
+EOF
+    DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent-saves-test-bus ./saves-popup-test
+    runHook postCheck
   '';
   env = lib.optionalAttrs cross { CARGO_BUILD_TARGET = rustTarget; };
   # rusqlite bundles SQLite into the static library. cargoSetupHook's
@@ -56,5 +94,8 @@ stdenv.mkDerivation {
   qtWrapperArgs = [
     "--suffix PATH : ${lib.makeBinPath [ ffmpeg yt-dlp gallery-dl curl coreutils openssh ]}"
     "--set-default SAVES_PEER ${peer}"
+  ] ++ lib.optionals classic [
+    "--set SAVES_CLIPFILE_PYTHON ${python3}/bin/python3"
+    "--set SAVES_CLIPFILE ${../apps/pylib/clipfile.py}"
   ];
 }

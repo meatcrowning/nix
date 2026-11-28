@@ -1,0 +1,101 @@
+--- a/native/main.cpp
++++ b/native/main.cpp
+@@ -1841 +1841,4 @@
+-        if (aspect > 0) {
++        if (aspect < 0) {
++            w = qMin(760, maxW);
++            h = qMin(maxH, int(-aspect));
++        } else if (aspect > 0) {
+@@ -1929,0 +1933 @@
++    friend struct SavesClassicPopupHarness;
+@@ -1976,0 +1981,4 @@
++        if (viewerOpen() && (object == videoView || object == viewPicture) && event->type() == QEvent::ContextMenu) {
++            popupMediaMenu(static_cast<QContextMenuEvent *>(event)->globalPos());
++            return true;
++        }
+@@ -2079,0 +2088,3 @@
++    QWidget *viewerPanel = nullptr;
++    QPushButton *textClose = new QPushButton;
++    QPushButton *sideReveal = new QPushButton;
+@@ -3492,0 +3504 @@
++        viewerPanel = panel;
+@@ -3543 +3555,3 @@
+-        action(new QPushButton, "folder-open", "Show in file manager", 4, 0, 2, [this] { reveal(viewed, viewedFrame); });
++        action(sideReveal, "folder-open", "Show in file manager", 4, 0, 2, [this] { reveal(viewed, viewedFrame); });
++        action(textClose, "window-close", "Close (Esc)", 5, 0, 2, [this] { closeViewer(); });
++        textClose->hide();
+@@ -3638 +3652,11 @@
+-        overlay->setAspect(aspectFor(post, index));
++        const bool textOnly = post["media"].toArray().isEmpty();
++        stage->setVisible(!textOnly);
++        textClose->setVisible(textOnly);
++        sideCopy->setVisible(!textOnly);
++        sideReveal->setVisible(!textOnly);
++        viewerPanel->setMinimumWidth(textOnly ? 0 : 360);
++        viewerPanel->setMaximumWidth(textOnly ? QWIDGETSIZE_MAX : 360);
++        auto sideLayout = qobject_cast<QVBoxLayout *>(viewerPanel->layout());
++        sideLayout->removeWidget(details);
++        sideLayout->insertWidget(textOnly ? 1 : 2, details, 1);
++        overlay->setAspect(textOnly ? -480 : aspectFor(post, index));
+@@ -3656,3 +3680,5 @@
+-            textView->setHtml(QString("<div style=\"line-height:150%\">%1</div>").arg(richText(member(post, "text"), termPattern(search->text()))));
+-            content->setCurrentWidget(textView);
+-            stage->resized();
++            // Size to the complete text and quote; long posts scroll in the card.
++            const int cardWidth = qMin(760, int(overlay->width() * 0.95));
++            details->document()->setTextWidth(qMax(120, cardWidth - 48));
++            const int chrome = viewerPanel->layout()->sizeHint().height() - details->sizeHint().height();
++            overlay->setAspect(-qMax(320, int(details->document()->size().height()) + chrome + 48));
+@@ -3780 +3806 @@
+-        if (!viewed["media"].toArray().isEmpty()) body += richText(member(viewed, "text"), pattern);
++        body += richText(member(viewed, "text"), pattern);
+@@ -3812 +3838,2 @@
+-                          QString("S star, H hide, M keep playing, D show file, Esc close"));
++                          (viewed["media"].toArray().isEmpty() ? QString("S star, H hide, Esc close")
++                                                                  : QString("S star, H hide, M keep playing, D show file, Esc close")));
+@@ -3909,0 +3937,40 @@
++    void popupMediaMenu(const QPoint &at)
++    {
++        const auto media = viewedMedia();
++        const auto path = local(viewed, media).toLocalFile();
++        const bool isVideo = video(media);
++        const bool isImage = !isVideo && !audio(media) && !media.startsWith("embed:");
++        QMenu menu(this);
++        auto copy = menu.addAction(QIcon::fromTheme("edit-copy"), isVideo ? "Copy Video" : "Copy Image",
++                                  this, [this, path, isImage] { copyToClipboard(path, isImage); });
++        copy->setEnabled((isVideo || isImage) && !media.isEmpty() && QFileInfo(path).isFile());
++        auto exportFile = menu.addAction(QIcon::fromTheme("document-save-as"), "Export File…", this, [this] { copyMedia(); });
++        exportFile->setEnabled(!media.isEmpty() && !media.startsWith("embed:") && QFileInfo(path).isFile());
++        menu.addSeparator();
++        menu.addAction(QIcon::fromTheme("internet-web-browser"), "Open Original", this, [this] { openOriginal(viewed, viewedFrame); });
++        menu.addAction(QIcon::fromTheme("folder-open"), "Show in File Manager", this, [this] { reveal(viewed, viewedFrame); });
++        menu.exec(at);
++    }
++
++    void copyToClipboard(const QString &path, bool image)
++    {
++        auto process = new QProcess(this);
++        process->setProgram(qEnvironmentVariable("SAVES_CLIPFILE_PYTHON"));
++        QStringList args{qEnvironmentVariable("SAVES_CLIPFILE")};
++        if (image) args << "--image";
++        args << path;
++        process->setArguments(args);
++        connect(process, &QProcess::errorOccurred, this, [this, process] {
++            statusBar()->showMessage("Could not start clipboard helper: " + process->errorString(), 6000);
++            process->deleteLater();
++        });
++        connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
++                [this, process, image](int code, QProcess::ExitStatus status) {
++            statusBar()->showMessage(code == 0 && status == QProcess::NormalExit
++                ? (image ? "Image copied." : "Video copied.")
++                : "Could not copy: " + QString::fromUtf8(process->readAllStandardError()).trimmed(), 6000);
++            process->deleteLater();
++        });
++        process->start();
++    }
++
+@@ -4544,0 +4612 @@
++#ifndef SAVES_CLASSIC_TEST
+@@ -4601,0 +4670,2 @@
++
++#endif
