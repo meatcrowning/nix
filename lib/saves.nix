@@ -3,12 +3,12 @@
 # which passes the x86 Qt as hostQt and book's Rust target.
 { lib, stdenv, src, root, peer, cmake, cargo, rustc, cargoSetupHook, importCargoLock,
   wrapQtAppsHook, qt6, libglvnd, vulkan-headers, ffmpeg, yt-dlp, gallery-dl, curl,
-  coreutils, openssh, hostQt ? null, rustTarget ? null }:
+  coreutils, openssh, hostQt ? null, rustTarget ? null, classic ? false }:
 let
   cross = hostQt != null;
 in
 stdenv.mkDerivation {
-  pname = "saves";
+  pname = if classic then "saves-classic" else "saves";
   version = "0-${src.shortRev or "dirty"}";
   inherit src;
   cargoDeps = importCargoLock { lockFile = "${src}/Cargo.lock"; };
@@ -16,8 +16,22 @@ stdenv.mkDerivation {
   buildInputs = [ qt6.qtbase qt6.qtmultimedia qt6.qtsvg libglvnd vulkan-headers ];
   # CMake runs a plain `cargo build`; cross, cargo targets book and writes
   # the library under the target's triple.
-  postPatch = lib.optionalString cross ''
+  postPatch = lib.optionalString classic ''
+    substituteInPlace native/main.cpp \
+      --replace-fail 'setApplicationName("Saves")' 'setApplicationName("Saves Classic")' \
+      --replace-fail 'setWindowTitle("Saves")' 'setWindowTitle("Saves Classic")'
+    substituteInPlace native/mpris.h \
+      --replace-fail 'return "Saves";' 'return "Saves Classic";' \
+      --replace-fail 'return "saves";' 'return "saves-classic";'
+  '' + lib.optionalString cross ''
     substituteInPlace CMakeLists.txt --replace-fail cargo/release/ cargo/${rustTarget}/release/
+  '';
+  postInstall = lib.optionalString classic ''
+    mv "$out/bin/saves" "$out/bin/saves-classic"
+    mv "$out/share/applications/saves.desktop" "$out/share/applications/saves-classic.desktop"
+    substituteInPlace "$out/share/applications/saves-classic.desktop" \
+      --replace-fail 'Name=Saves' 'Name=Saves Classic' \
+      --replace-fail '/bin/saves' '/bin/saves-classic'
   '';
   env = lib.optionalAttrs cross { CARGO_BUILD_TARGET = rustTarget; };
   # rusqlite bundles SQLite into the static library. cargoSetupHook's

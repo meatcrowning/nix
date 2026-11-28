@@ -8,15 +8,15 @@
 let
   root = "${config.home.homeDirectory}/Projects/saves";
   peer = if host == "top" then "book" else "top";
-  saves =
-    if host == "air" then airOffload.saves { inherit root peer; }
+  saves = classic:
+    if host == "air" then airOffload.saves { inherit root peer classic; }
     else pkgs.callPackage ../../lib/saves.nix {
-      inherit root peer;
-      src = inputs.saves;
+      inherit root peer classic;
+      src = if classic then inputs.saves-classic else inputs.saves;
       inherit (pkgs.rustPlatform) cargoSetupHook importCargoLock;
       inherit (pkgs.qt6) wrapQtAppsHook;
     };
 in
 {
-  home.packages = [ saves ];
+  home.packages = [ (saves false) (saves true) ];
 }

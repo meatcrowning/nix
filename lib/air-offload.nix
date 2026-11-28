@@ -170,9 +170,10 @@ let
   # saves: its Rust core and Qt front end, cross-built on top against book's
   # cached Qt (lib/saves.nix).
   armCross = native.pkgsCross.aarch64-multiplatform;
-  crossSaves = { root, peer }: native.callPackage ./saves.nix {
+  crossSaves = { root, peer, classic ? false }: native.callPackage ./saves.nix {
     inherit root peer;
-    src = inputs.saves;
+    inherit classic;
+    src = if classic then inputs.saves-classic else inputs.saves;
     inherit (armCross) stdenv;
     inherit (armCross.buildPackages) cargo rustc;
     inherit (armCross.rustPlatform) cargoSetupHook;

@@ -66,6 +66,12 @@
       flake = false;
     };
 
+    # Last gallery UI before the modular workspace overhaul.
+    saves-classic = {
+      url = "git+ssh://git@github.com/meatcrowning/saves?rev=aa230696bda854de6543f5c28aa97d5699df3cc3";
+      flake = false;
+    };
+
     # Decrypts the in-repo Tavily secret with top's SSH host key.
     agenix = {
       url = "github:ryantm/agenix";

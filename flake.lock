@@ -1154,6 +1154,7 @@
         "plasma-manager": "plasma-manager",
         "private-config": "private-config",
         "saves": "saves",
+        "saves-classic": "saves-classic",
         "tuxmanager": "tuxmanager"
       }
     },
@@ -1169,6 +1170,23 @@
         "url": "ssh://git@github.com/meatcrowning/saves"
       },
       "original": {
+        "type": "git",
+        "url": "ssh://git@github.com/meatcrowning/saves"
+      }
+    },
+    "saves-classic": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795805693,
+        "narHash": "sha256-a8UrIsSZLyPlPl2143DPEHg5T7JhPS0iy/BjjXx46bA=",
+        "ref": "refs/heads/master",
+        "rev": "aa230696bda854de6543f5c28aa97d5699df3cc3",
+        "revCount": 39,
+        "type": "git",
+        "url": "ssh://git@github.com/meatcrowning/saves"
+      },
+      "original": {
+        "rev": "aa230696bda854de6543f5c28aa97d5699df3cc3",
         "type": "git",
         "url": "ssh://git@github.com/meatcrowning/saves"
       }
