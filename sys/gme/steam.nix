@@ -14,8 +14,33 @@ let
     });
   };
   millennium = inputs.millennium.packages.${pkgs.stdenv.hostPlatform.system}.millennium;
+  # Genuine Blades dashboard sounds (Helljumper's DeckThemes pack), renamed to
+  # the files the Blades theme plays; x360_key and x360_launch stay the
+  # theme's own (launch is already the Blades 3rd-level open).
+  bladesSoundPack = pkgs.fetchurl {
+    url = "https://api.deckthemes.com/blobs/85a43a40-acbe-4994-92a3-9eaa7ebaf1c9";
+    hash = "sha256-3O4tDebPeODTUX1ihTFiJ57kcKAA9aanj2VVsUC614s=";
+  };
+  bladesSounds = pkgs.runCommand "xbox360-blades-sounds" { nativeBuildInputs = [ pkgs.unzip ]; } ''
+    unzip -q ${bladesSoundPack}
+    src="Xbox 360 Blades Dash UI"
+    mkdir "$out"
+    while read -r from to; do cp "$src/$from" "$out/$to"; done <<'EOF'
+    btn_Focus.wav x360_focus.wav
+    btn_Select.wav x360_select.wav
+    btn_Back.wav x360_back.wav
+    btn_InactiveSelect.wav x360_inactive.wav
+    HUD_open.wav x360_guide_open.wav
+    HUD_close.wav x360_guide_close.wav
+    NotifyPopup.wav x360_notify.wav
+    NotifyPopup.wav nxe_unlock.wav
+    dash_BladeSwitch_1.wav x360_blade.wav
+    EOF
+  '';
   # Blades sounds and the readable class-name shim (steam-millennium/).
   bladesFixups = pkgs.writeShellScript "steam-blades-fixups" ''
+    export JQ=${pkgs.jq}/bin/jq SED=${pkgs.gnused}/bin/sed \
+      SHIM=${./steam-millennium/readable-classes.js} SOUNDS=${bladesSounds}
     ${builtins.readFile ./steam-millennium/fixups.sh}
   '';
   # Mirrors Millennium's packages/nix/steam.nix: Steam's bootstrap loads the
@@ -38,7 +63,7 @@ let
       ln -sf ${millennium}/lib/libmillennium_bootstrap_hhx64.so "$HOME/.local/share/Steam/ubuntu12_64/libXtst.so.6"
       mkdir -p "$HOME/.local/share/Steam/steamrt64"
       ln -sf ${millennium}/lib/libmillennium_bootstrap_x64.so "$HOME/.local/share/Steam/steamrt64/libXtst.so.6"
-      ${bladesFixups} ${pkgs.jq}/bin/jq ${./steam-millennium/readable-classes.js} || true
+      ${bladesFixups} || true
     '' + (prev.extraProfile or "");
   });
 in
