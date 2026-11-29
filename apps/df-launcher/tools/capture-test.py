@@ -163,10 +163,49 @@ with tempfile.TemporaryDirectory(prefix="df-ambience-capture-") as temporary:
         environment = dict(os.environ, HOME=str(home), DF_STEAM_OVERLAY=enabled,
                            DF_STEAM_RENDERER=str(renderer), DF_AMBIENCE_FIX="0",
                            DISABLE_VK_LAYER_VALVE_steam_overlay_1="1")
-        environment.pop("LD_PRELOAD", None)
+        environment["LD_PRELOAD"] = str(renderer)
         result = subprocess.run([str(binary), "--capture-game", str(run), sys.executable, str(child)],
                                 cwd=root, env=environment, capture_output=True, text=True, check=True)
         recorded = json.loads(result.stdout)
         assert (str(renderer) in recorded["LD_PRELOAD"]) == (enabled == "1")
         assert ("DISABLE_VK_LAYER_VALVE_steam_overlay_1" in recorded) == (enabled == "0")
     print("overlay switch at game boundary passed")
+
+    # An already-running Steam client does not inherit ULNL's environment.
+    # Only the appended argument carries the selected run through Steam.
+    game.write_text(f"#!{sys.executable}\nimport os,json,sys\nprint(json.dumps({{'env':dict(os.environ),'args':sys.argv[1:]}}))\n")
+    runtime.write_text('#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n')
+    steam_runs = home / ".local/state/df-launcher/runs"
+    for mode in ("save", "world", "failure"):
+        run = steam_runs / ("steam-linked-" + mode)
+        run.mkdir()
+        (run / "steam-request").touch()
+        (run / "host.log").touch()
+        if mode == "save":
+            (run / "requested-save").write_text(save)
+        elif mode == "world":
+            (run / "mods.json").write_text('{"mods":[],"world":{"simple_history":1}}')
+        work = root / ("steam-linked-" + mode)
+        work.mkdir()
+        (work / "dfhack-config").mkdir()
+        if mode == "failure":
+            (work / "dfhack-config/scripts").write_text("blocked")
+            (run / "requested-save").write_text(save)
+        environment = dict(os.environ, HOME=str(home), DF_AMBIENCE_FIX="0", LD_PRELOAD=str(renderer))
+        for key in ("DF_LAUNCHER_RUN_DIR", "DF_STEAM_OVERLAY", "DF_STEAM_RENDERER"):
+            environment.pop(key, None)
+        result = subprocess.run([str(binary), *runtime_command, "--ulnl-run", str(run), "ordinary argument"],
+                                cwd=work, env=environment, capture_output=True)
+        assert (run / "steam-started").exists()
+        assert int((run / "steam-exit-code").read_text()) == result.returncode
+        if mode == "failure":
+            assert result.returncode != 0
+            continue
+        recorded = json.loads((run / "game-stdout.txt").read_text())
+        assert recorded["args"] == ["ordinary argument"]
+        assert str(renderer) in recorded["env"]["LD_PRELOAD"]
+        if mode == "save":
+            assert recorded["env"]["DF_LAUNCHER_SAVE"] == save
+        else:
+            assert recorded["env"]["DF_LAUNCHER_MOD_PROFILE"] == str(run / "mods.json")
+    print("Steam handoff, save/world selection, overlay preservation and error completion passed")

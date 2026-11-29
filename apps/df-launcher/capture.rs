@@ -1,6 +1,6 @@
 use std::env;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::os::unix::process::ExitStatusExt;
@@ -120,17 +120,14 @@ fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsStri
         install_launcher_script("df-launcher-mod-profile", include_str!("mod-profile.lua"))?;
         command.env("DF_LAUNCHER_MOD_PROFILE", run.join("mods.json"));
     }
-    // Inject only in dwarfort: preloading into the runtime's shells can deadlock.
+    // Steam owns overlay injection. Only the explicitly Steam-free path strips it.
     let mut game_preload = env::var("LD_PRELOAD").unwrap_or_default();
-    game_preload = game_preload.split([':', ' '])
-        .filter(|part| !part.contains("gameoverlayrenderer.so"))
-        .collect::<Vec<_>>().join(":");
-    if env::var("DF_STEAM_OVERLAY").as_deref() == Ok("1") {
-        let renderer = env::var("DF_STEAM_RENDERER").unwrap_or_default();
-        if !Path::new(&renderer).is_file() {
-            return Err(io::Error::new(io::ErrorKind::NotFound, "Steam overlay renderer is missing"));
-        }
-        game_preload = format!("{renderer}:{game_preload}");
+    if env::var("DF_STEAM_OVERLAY").as_deref() == Ok("0") {
+        game_preload = game_preload.split([':', ' '])
+            .filter(|part| !part.contains("gameoverlayrenderer.so"))
+            .collect::<Vec<_>>().join(":");
+    }
+    if env::var("DF_STEAM_OVERLAY").as_deref() != Ok("0") {
         command.env_remove("DISABLE_VK_LAYER_VALVE_steam_overlay_1");
     }
     command.env("LD_PRELOAD", &game_preload);
@@ -203,6 +200,21 @@ fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsStri
     Ok(code)
 }
 
+// The Steam client can outlive its dispatch command. Report completion even if
+// setup fails, so ULNL releases its save lock and restores the launch controls.
+struct SteamCompletion {
+    run: PathBuf,
+    code: i32,
+}
+impl Drop for SteamCompletion {
+    fn drop(&mut self) {
+        let pending = self.run.join("steam-exit-code.pending");
+        if fs::write(&pending, format!("{}\n", self.code)).is_ok() {
+            let _ = fs::rename(pending, self.run.join("steam-exit-code"));
+        }
+    }
+}
+
 fn capture() -> io::Result<i32> {
     let mut args = env::args_os().skip(1);
     let mut program = args.next().ok_or_else(|| {
@@ -220,7 +232,7 @@ fn capture() -> io::Result<i32> {
         };
         return capture_game(Path::new(&run), executable, args, save);
     }
-    let save = if program == "--direct-save" {
+    let mut save = if program == "--direct-save" {
         Some(args.next().ok_or(io::ErrorKind::InvalidInput)?)
     } else {
         None
@@ -235,7 +247,34 @@ fn capture() -> io::Result<i32> {
     // Use the same home-relative path in Steam's runtime and on the desktop.
     let runs = PathBuf::from(home).join(".local/state/df-launcher/runs");
     fs::DirBuilder::new().recursive(true).mode(0o700).create(&runs)?;
-    let run = if let Some(path) = env::var_os("DF_LAUNCHER_RUN_DIR").filter(|_| direct) {
+    let steam_run = if let Some(index) = args.iter().position(|arg| arg == "--ulnl-run") {
+        let path = args.get(index + 1).ok_or(io::ErrorKind::InvalidInput)?;
+        let path = fs::canonicalize(path)?;
+        if path.parent() != Some(fs::canonicalize(&runs)?.as_path())
+            || !path.join("steam-request").is_file()
+            || path.join("steam-started").exists()
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid ULNL Steam run"));
+        }
+        args.drain(index..index + 2);
+        Some(path)
+    } else {
+        None
+    };
+    if let Some(run) = &steam_run {
+        OpenOptions::new().write(true).create_new(true).open(run.join("steam-started"))?;
+    }
+    let mut completion = steam_run.as_ref().map(|run| SteamCompletion { run: run.clone(), code: 1 });
+    if let Some(run) = &steam_run {
+        save = match fs::read_to_string(run.join("requested-save")) {
+            Ok(name) => Some(OsString::from(name)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+    }
+    let run = if let Some(path) = steam_run {
+        path
+    } else if let Some(path) = env::var_os("DF_LAUNCHER_RUN_DIR").filter(|_| direct) {
         PathBuf::from(path)
     } else {
         let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?;
@@ -292,6 +331,9 @@ fn capture() -> io::Result<i32> {
     }
     fs::write(run.join("result.pending"), format!("{summary}\n"))?;
     fs::rename(run.join("result.pending"), run.join("result.txt"))?;
+    if let Some(completion) = &mut completion {
+        completion.code = code;
+    }
     Ok(code)
 }
 

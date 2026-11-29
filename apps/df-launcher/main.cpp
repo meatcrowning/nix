@@ -1,5 +1,6 @@
 #include <QApplication>
 #include <QCheckBox>
+#include <QSysInfo>
 #include <QMainWindow>
 #include <QTabWidget>
 #include <QFormLayout>
@@ -155,6 +156,20 @@ SaveDetails readSave(const QString &path)
     return {decodeName(fortress), decodeName(world), nativeWorld + '\0' + identity, year};
 }
 
+QString relativeTime(const QDateTime &saved)
+{
+    const auto seconds = saved.secsTo(QDateTime::currentDateTime());
+    const auto elapsed = qAbs(seconds);
+    if (elapsed < 60)
+        return seconds < 0 ? "in a moment" : "just now";
+    const auto count = elapsed < 3600 ? elapsed / 60 : elapsed < 86400 ? elapsed / 3600
+        : elapsed < 31536000 ? elapsed / 86400 : elapsed / 31536000;
+    const QString unit = elapsed < 3600 ? "minute" : elapsed < 86400 ? "hour"
+        : elapsed < 31536000 ? "day" : "year";
+    const auto duration = QString::number(count) + " " + unit + (count == 1 ? "" : "s");
+    return seconds < 0 ? "in " + duration : duration + " ago";
+}
+
 QString saveName(const QTreeWidgetItem *item)
 {
     return item ? item->data(0, Qt::UserRole).toString() : QString();
@@ -194,7 +209,7 @@ int main(int argc, char **argv)
     saveLayout->setContentsMargins(0, 0, 0, 0);
     auto *saves = new QTreeWidget;
     saves->setStyle(paneStyle);
-    saves->setHeaderLabels({"Save", "Fortress", "Year", "Last saved", "File size"});
+    saves->setHeaderLabels({"Save", "Fortress", "Year", "Last saved", "File size", "Computer"});
     saves->setAlternatingRowColors(true);
     saves->setUniformRowHeights(true);
     saves->header()->setStretchLastSection(false);
@@ -615,10 +630,19 @@ int main(int argc, char **argv)
         QStringList snapshot;
         for (const auto &world : worlds)
             snapshot.append(world.filePath() + '\n' + QString::number(world.size()) + '\n'
-                            + QString::number(world.lastModified().toMSecsSinceEpoch()));
+                            + QString::number(world.lastModified().toMSecsSinceEpoch()) + '\n'
+                            + QString::number(QFileInfo(world.dir().filePath(".ulnl-origin")).lastModified().toMSecsSinceEpoch()));
         saves->setToolTip(worlds.isEmpty() ? "No saved games found" : saveDirectory().path());
-        if (snapshot == previousSaves)
+        if (snapshot == previousSaves) {
+            for (int group = 0; group < saves->topLevelItemCount(); ++group) {
+                auto *world = saves->topLevelItem(group);
+                for (int index = 0; index < world->childCount(); ++index) {
+                    auto *item = world->child(index);
+                    item->setText(3, relativeTime(item->data(3, Qt::UserRole).toDateTime()));
+                }
+            }
             return;
+        }
         previousSaves = snapshot;
         const auto selected = saveName(saves->currentItem());
         QHash<QByteArray, bool> expanded;
@@ -644,21 +668,36 @@ int main(int argc, char **argv)
                 groups.insert(details.key, group);
             }
             const auto name = world.dir().dirName();
+            auto computer = QSysInfo::machineHostName().section('.', 0, 0);
+            QFile originFile(world.dir().filePath(".ulnl-origin"));
+            if (originFile.open(QIODevice::ReadOnly)) {
+                const auto origin = QJsonDocument::fromJson(originFile.read(4096)).object();
+                const auto host = origin.value("host").toString();
+                if ((host == "top" || host == "book")
+                    && origin.value("world_mtime_ms").toVariant().toLongLong() == world.lastModified().toMSecsSinceEpoch()
+                    && origin.value("world_size").toVariant().toLongLong() == world.size())
+                    computer = host;
+            }
+            if (computer == "book")
+                computer = "air (book)";
             auto *item = new QTreeWidgetItem(group, {
                 name, details.fortress,
                 details.world.isEmpty() ? QString() : QString::number(details.year),
-                QLocale().toString(world.lastModified(), QLocale::ShortFormat),
-                QLocale().formattedDataSize(world.size())
+                relativeTime(world.lastModified()),
+                QLocale().formattedDataSize(world.size()), computer
             });
             item->setData(0, Qt::UserRole, name);
+            item->setData(3, Qt::UserRole, world.lastModified());
+            item->setToolTip(3, QLocale().toString(world.lastModified(), QLocale::LongFormat));
             item->setToolTip(0, world.dir().absolutePath());
             if (!first)
                 first = item;
             if (name == selected)
                 selection = item;
             if (check)
-                std::printf("%s\t%s\t%s\t%s\n", qPrintable(group->text(0)), qPrintable(name),
-                            qPrintable(item->text(1)), qPrintable(item->text(2)));
+                std::printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n", qPrintable(group->text(0)), qPrintable(name),
+                            qPrintable(item->text(1)), qPrintable(item->text(2)), qPrintable(item->text(3)),
+                            qPrintable(item->toolTip(3)), qPrintable(item->text(5)));
         }
         for (auto it = groups.cbegin(); it != groups.cend(); ++it)
             it.value()->setExpanded(expanded.value(it.key(), true));

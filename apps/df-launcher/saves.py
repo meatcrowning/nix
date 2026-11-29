@@ -1,7 +1,10 @@
 """Exchange complete saves over SSH; differing saves always become separate copies."""
 import fcntl
 import hashlib
+import io
+import json
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -23,6 +26,8 @@ def digest(folder):
     for path in sorted(folder.rglob('*')):
         if path.is_symlink():
             raise RuntimeError('Save contains a symbolic link; sync skipped.')
+        if path.name == '.ulnl-origin' and path.parent == folder:
+            continue
         if path.is_file():
             result.update(str(path.relative_to(folder)).encode())
             result.update(b'\0')
@@ -38,12 +43,39 @@ def folders(root):
                   and p.name != 'current' and (p / 'world.sav').is_file()) if root.exists() else []
 
 
+def provenance(folder, identity):
+    try:
+        previous = json.loads((folder / '.ulnl-origin').read_text())
+    except (OSError, ValueError):
+        previous = {}
+    if not isinstance(previous, dict):
+        previous = {}
+    host = previous.get('host') if previous.get('digest') == identity else None
+    legacy = re.search(r'-from-(top|book)-([0-9a-f]{12})$', folder.name)
+    if legacy and identity.startswith(legacy[2]):
+        host = legacy[1]
+    if host not in ('top', 'book'):
+        host = socket.gethostname().split('.')[0]
+    world = (folder / 'world.sav').stat()
+    return {'host': host, 'digest': identity, 'world_mtime_ms': world.st_mtime_ns // 1_000_000,
+            'world_size': world.st_size}
+
+
 def export(root, stream, known=()):
     with tarfile.open(fileobj=stream, mode='w|') as archive:
         for folder in folders(root):
-            if digest(folder) in known:
+            identity = digest(folder)
+            data = json.dumps(provenance(folder, identity)).encode()
+            marker = folder / '.ulnl-origin'
+            if not marker.exists() or marker.read_bytes() != data:
+                marker.write_bytes(data)
+            if identity in known:
                 continue
-            archive.add(folder, arcname=folder.name)
+            archive.add(folder, arcname=folder.name,
+                        filter=lambda member: None if member.name == folder.name + '/.ulnl-origin' else member)
+            member = tarfile.TarInfo(folder.name + '/.ulnl-origin')
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
 
 
 def receive(root, stream, source):

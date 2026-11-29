@@ -43,23 +43,34 @@ let
       set -- --direct-save "$1"
     fi
     if [ "''${DF_STEAM_OVERLAY:-0}" = 1 ]; then
-      # The client stays in the tray; inject the renderer only at the game boundary.
-      ${x86.steam}/bin/steam -silent >"''${DF_LAUNCHER_RUN_DIR:-$HOME/.local/state/df-launcher}/steam.log" 2>&1 9>&- &
+      # Steam must own the game process for playtime/presence and its overlay.
+      # Arguments cross the already-running client's environment boundary.
+      test -n "''${DF_LAUNCHER_RUN_DIR:-}" || { echo "Steam launch requires a run directory."; exit 1; }
+      if [ "$1" = --direct-save ]; then
+        printf %s "$2" > "$DF_LAUNCHER_RUN_DIR/requested-save"
+      fi
+      touch "$DF_LAUNCHER_RUN_DIR/steam-request"
+      ${x86.steam}/bin/steam -silent -applaunch 975370 \
+        --nosteam-dfhack --ulnl-run "$DF_LAUNCHER_RUN_DIR" \
+        >"$DF_LAUNCHER_RUN_DIR/steam.log" 2>&1 9>&- &
       ready=0
-      for attempt in $(seq 1 30); do
-        if [ -r "$HOME/.steam/steam.pid" ] && kill -0 "$(cat "$HOME/.steam/steam.pid")" 2>/dev/null; then
+      for attempt in $(seq 1 180); do
+        if [ -e "$DF_LAUNCHER_RUN_DIR/steam-started" ]; then
           ready=1
           break
         fi
         sleep 1
       done
-      [ "$ready" = 1 ] || { echo "Steam did not start; try again or disable the overlay."; exit 1; }
-      export SteamAppId=975370 SteamGameId=975370
-      export DF_STEAM_RENDERER="$HOME/.local/share/Steam/ubuntu12_64/gameoverlayrenderer.so"
-    else
-      unset SteamAppId SteamGameId SteamOverlayGameId
-      export DISABLE_VK_LAYER_VALVE_steam_overlay_1=1
+      if [ "$ready" != 1 ]; then
+        rm -f "$DF_LAUNCHER_RUN_DIR/steam-request"
+        echo "Steam did not hand off DF to ULNL. Check Steam login and the DF launch option."
+        exit 1
+      fi
+      while [ ! -e "$DF_LAUNCHER_RUN_DIR/steam-exit-code" ]; do sleep 1; done
+      exit "$(cat "$DF_LAUNCHER_RUN_DIR/steam-exit-code")"
     fi
+    unset SteamAppId SteamGameId SteamOverlayGameId
+    export DISABLE_VK_LAYER_VALVE_steam_overlay_1=1
     common=$(dirname "$PWD")
     "$HOME/.local/share/df-launcher/capture" "$@" \
       ${x86.steam.run}/bin/steam-run \

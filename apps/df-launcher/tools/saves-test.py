@@ -1,6 +1,8 @@
 """Scratch-only save exchange checks; never contacts either host."""
 import importlib.util
 import io
+import json
+import shutil
 from pathlib import Path
 import tarfile
 import tempfile
@@ -50,6 +52,21 @@ with tempfile.TemporaryDirectory() as temporary:
             pass
         else:
             raise AssertionError(name)
+    # Provenance survives a transfer, but local changes acquire the new host.
+    original_hostname = saves.socket.gethostname
+    saves.socket.gethostname = lambda: 'top'
+    version = saves.digest(world)
+    archive(top)
+    assert json.loads((world / '.ulnl-origin').read_text())['host'] == 'top'
+    assert saves.digest(world) == version
+    legacy = top / ('legacy-from-book-' + version[:12])
+    shutil.copytree(world, legacy)
+    assert saves.provenance(legacy, version)['host'] == 'book'
+    saves.socket.gethostname = lambda: 'book'
+    assert saves.provenance(world, version)['host'] == 'top'
+    (world / 'world.sav').write_bytes(b'new book progress')
+    assert saves.provenance(world, saves.digest(world))['host'] == 'book'
+    saves.socket.gethostname = original_hostname
     (world / 'link').symlink_to(root)
     try:
         archive(top)

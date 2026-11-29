@@ -3,13 +3,21 @@
 Native Qt Widgets application, packaged by `home/prog/df-launcher.nix`.
 C++/Rust changes require a rebuild; `saves.py` runs live source on both hosts.
 Use native desktop font sizes for diagnostics. Content panes have no redundant
-Saved games, Mods for new worlds, or Launch log headings.
+Saved games, Mods for new worlds, or Launch log headings. Last saved is a live
+relative time; its tooltip holds the absolute timestamp. Computer identifies the
+source host from `.ulnl-origin`, falling back to the local host for untagged saves.
 
-The Steam overlay checkbox defaults off and persists. The direct helper starts
-Steam with `-silent` only when enabled. Inject the overlay renderer at the
-`capture_game` boundary, never into Steam runtime shells. Book runs the x86
-runtime and Steam inside its microVM, with a guest D-Bus session. Steam may
-still require a login prompt when credentials are unavailable.
+The Steam overlay checkbox defaults off and persists. Enabled launches use
+`steam -silent -applaunch 975370`; Steam must own the game process for presence
+and playtime. Both hosts' DF launch options wrap `%command%` with
+`~/.local/share/df-launcher/capture`. The appended `--ulnl-run` argument connects
+that capture process to ULNL's existing run directory across the Steam client's
+environment boundary. Strip the argument before running DF. `steam-started` and
+`steam-exit-code` acknowledge dispatch/completion; the waiting launch helper owns
+the save lock. Requested saves and mod/world profiles belong to the same run.
+Preserve Steam's own overlay preload; strip it only in the explicitly direct,
+Steam-free branch. Book runs Steam inside its microVM with a guest D-Bus session.
+Steam may still require a login prompt when credentials are unavailable.
 
 Save sync exchanges complete saves over batch-mode SSH between `top` and
 `book` (flake host `air`). Both hosts need the packaged `df-launcher-saves`
@@ -18,7 +26,9 @@ open, and from the user timer while ULNL is closed. Offline failures preserve
 local play. The Saves menu exposes manual sync and the save directory.
 
 `saves.py` owns portable/nonportable save detection, content manifests, and
-safe staged imports. Transfer only missing content hashes. Never delete saves
+safe staged imports. `.ulnl-origin` records host, content digest and world.sav
+mtime/size; exclude it from content hashes. Changed content acquires the local
+host as its origin. Transfer only missing content hashes. Never delete saves
 or overwrite differing content: import a conflicting copy with a source/hash
 suffix. Identical content is deduplicated across directory names. Exclude
 `current`, links, and special files. Preserve world.sav timestamps so the newest
@@ -27,7 +37,10 @@ The shared `~/.local/state/df-launcher/saves.lock` excludes game and sync;
 process detection also skips games launched outside ULNL. Do not pass the lock
 descriptor to the background Steam client.
 
-Verify with `tools/saves-test.py` and `tools/capture-test.py CAPTURE_BINARY`.
+Verify with `tools/saves-test.py`, `tools/capture-test.py CAPTURE_BINARY`, and
+`tools/steam-launch-test.py CAPTURE_BINARY GENERATED_DIRECT_GAME_SCRIPT`. The
+last harness replaces Steam with a scratch executable and refuses to run if
+that replacement fails.
 For the GUI's `--check`, use the root offscreen guard, scratch HOME/config/game,
 clear inherited Qt plugin paths/platform theme, and select Oxygen explicitly.
 Never launch Steam
