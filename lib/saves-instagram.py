@@ -1,4 +1,4 @@
-"""Fetch bookmarks with one pinned browser account per site.
+"""Fetch Instagram and bookmarks with one pinned browser account per site.
 
 data/fetch-accounts.json maps each site to browser, username and numeric id.
 It syncs with the library; session cookies remain local to each browser.
@@ -40,7 +40,7 @@ def fetch(config, urls, load_cookies, run=subprocess.run, targets=None):
         if targets is None:
             targets = json.loads(Path("data/fetch-accounts.json").read_text())
         for name, cookies in sessions(load_cookies, site, targets[site]):
-            print(f"{site}: fetching configured account from {name}", flush=True)
+            print(f"{site}: fetching with configured account from {name}", flush=True)
             # The cookie jar and all temporary files stay inside a private directory.
             with tempfile.TemporaryDirectory(prefix="saves-bookmarks-") as directory:
                 path = Path(directory) / "cookies.txt"

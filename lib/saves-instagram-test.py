@@ -64,6 +64,24 @@ class InstagramTest(unittest.TestCase):
         self.assertEqual(len(paths), 1)
         self.assertTrue(all(not p.parent.exists() for p in paths))
 
+    def test_account_posts_use_pinned_login_and_keep_pagination(self):
+        args = ["--range", "25-48", "https://www.instagram.com/example/posts/"]
+        calls = []
+        def run(command):
+            self.assertEqual(command[-3:], args)
+            self.assertEqual(command[2], "gallery-dl-following.json")
+            jar = Path(command[command.index("--cookies") + 1]).read_text()
+            self.assertIn("sessionid", jar)
+            return SimpleNamespace(returncode=0)
+        def load(browser):
+            calls.append(browser)
+            return account("1")
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = instagram.fetch("gallery-dl-following.json", args, load, run,
+                {"instagram": {"browser": "vivaldi", "id": "1"}})
+        self.assertEqual(result, 0)
+        self.assertEqual(calls, [["vivaldi"]])
+
     def test_refresh_preserves_import_time_and_batches_new_posts(self):
         with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
             records = Path("data/instagram/_posts")
