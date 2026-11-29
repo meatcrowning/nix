@@ -11,7 +11,9 @@ local function load_when_ready()
     dfhack.onStateChange.df_launcher_load_save = nil
     local selected = save
     save = nil
-    dfhack.run_script('load-save', selected)
+    -- DFHack 53.17 gates this script's first interactive invocation. Dispatch
+    -- it directly so the launcher can pass a literal name in one invocation.
+    dfhack.run_script_with_env(nil, 'load-save', nil, selected)
 end
 
 dfhack.onStateChange.df_launcher_load_save = function(code)
