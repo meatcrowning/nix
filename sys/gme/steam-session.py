@@ -1,6 +1,7 @@
 """Host one Steam client and apply controller presence changes between games."""
 import fcntl
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -16,8 +17,24 @@ def has_controller(context):
     )
 
 
+def display_flags(xrandr):
+    result = subprocess.run([xrandr, "--current"], capture_output=True, text=True,
+                            timeout=10, check=True)
+    outputs = []
+    for line in result.stdout.splitlines():
+        match = re.match(r"^(\S+) connected (primary )?(\d+)x(\d+)[+-]", line)
+        if match:
+            outputs.append(match)
+    if not outputs:
+        raise RuntimeError("Cannot determine an active monitor resolution")
+    output = next((item for item in outputs if item[2]), outputs[0])
+    width, height = output[3], output[4]
+    return ["--output-width", width, "--output-height", height,
+            "--nested-width", width, "--nested-height", height]
+
+
 def main():
-    steam, gamescope, pgrep, *args = sys.argv[1:]
+    steam, gamescope, pgrep, xrandr, *args = sys.argv[1:]
     lock = (Path(os.environ["XDG_RUNTIME_DIR"]) / "steam-gamescope.lock").open("a")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -38,7 +55,8 @@ def main():
     big_picture = bool(mode) or any(arg in ("-bigpicture", "-gamepadui", "-tenfoot",
                                             "steam://open/bigpicture") for arg in args)
     window_flags = ["--fullscreen"] if big_picture else []
-    client = subprocess.Popen([gamescope, "-e", *window_flags, "--", steam, *mode, *args])
+    client = subprocess.Popen([gamescope, "-e", *window_flags, *display_flags(xrandr),
+                               "--", steam, *mode, *args])
     while True:
         try:
             return client.wait(timeout=2)
