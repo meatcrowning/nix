@@ -58,6 +58,8 @@ fn install_linux_shims() -> io::Result<()> {
         ("dfhack-config/init/onMapLoad.linux-smooth-movement.init", "# Owned by Dwarf Fortress Launcher.\ndf-launcher-smooth-movement\n"),
         // Improved Water draws the ocean waves itself; older worlds still load Flowing Waves.
         ("dfhack-config/init/onMapLoad.improved-water.init", "# Owned by Dwarf Fortress Launcher.\noverlay disable flowing_waves.waves\n"),
+        // Multi-Hauling ships disabled per fort; turn it on in every fortress.
+        ("dfhack-config/init/onMapLoad.multihaul.init", "# Owned by Dwarf Fortress Launcher.\n:lua if df.global.gamemode == df.game_mode.DWARF and dfhack.findScript('multihaul') then dfhack.run_command('enable', 'multihaul') end\n"),
     ] {
         let path = Path::new(path);
         if fs::read_to_string(path).ok().as_deref() == Some(contents) {
