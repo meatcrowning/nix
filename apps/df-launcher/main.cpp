@@ -1,5 +1,11 @@
 #include <QApplication>
 #include <QMainWindow>
+#include <QTabWidget>
+#include <QFormLayout>
+#include <QComboBox>
+#include <QScrollArea>
+#include <QProxyStyle>
+#include <QStyleOption>
 #include <QMenuBar>
 #include <QMenu>
 #include <QLineEdit>
@@ -44,6 +50,30 @@
 #include <algorithm>
 
 namespace {
+
+class PaneStyle : public QProxyStyle {
+public:
+    using QProxyStyle::QProxyStyle;
+    void drawPrimitive(PrimitiveElement element, const QStyleOption *option,
+                       QPainter *painter, const QWidget *widget) const override
+    {
+        if (element != PE_FrameFocusRect)
+            QProxyStyle::drawPrimitive(element, option, painter, widget);
+    }
+    void drawControl(ControlElement element, const QStyleOption *option,
+                     QPainter *painter, const QWidget *widget) const override
+    {
+        if (element == CE_ShapedFrame) {
+            if (const auto *frame = qstyleoption_cast<const QStyleOptionFrame *>(option)) {
+                auto plainFrame = *frame;
+                plainFrame.state &= ~State_HasFocus;
+                QProxyStyle::drawControl(element, &plainFrame, painter, widget);
+                return;
+            }
+        }
+        QProxyStyle::drawControl(element, option, painter, widget);
+    }
+};
 
 struct SaveDetails {
     QString fortress;
@@ -153,11 +183,16 @@ int main(int argc, char **argv)
     auto *content = new QWidget;
     window.setCentralWidget(content);
     auto *layout = new QVBoxLayout(content);
+    auto *sections = new QSplitter(Qt::Vertical);
+    auto *tabs = new QTabWidget;
     auto *split = new QSplitter(Qt::Horizontal);
+    auto *paneStyle = new PaneStyle(app.style()->name());
+    paneStyle->setParent(&window);
     auto *savePane = new QWidget;
     auto *saveLayout = new QVBoxLayout(savePane);
     saveLayout->setContentsMargins(0, 0, 0, 0);
     auto *saves = new QTreeWidget;
+    saves->setStyle(paneStyle);
     saves->setHeaderLabels({"Save", "Fortress", "Year", "Last saved", "File size"});
     saves->setAlternatingRowColors(true);
     saves->setUniformRowHeights(true);
@@ -173,18 +208,56 @@ int main(int argc, char **argv)
     auto *modLayout = new QVBoxLayout(modPane);
     modLayout->setContentsMargins(0, 0, 0, 0);
     auto *mods = new QListWidget;
+    mods->setStyle(paneStyle);
     auto *modLabel = new QLabel("&Mods for new worlds");
     modLabel->setBuddy(mods);
     modLayout->addWidget(modLabel);
     modLayout->addWidget(mods);
-    split->addWidget(savePane);
+    auto *worldForm = new QWidget;
+    auto *form = new QFormLayout(worldForm);
+    QMap<QString, QComboBox *> worldFields;
+    const auto addWorldField = [&](const QString &key, const QString &label, const QStringList &options, int defaultIndex) {
+        auto *selector = new QComboBox;
+        selector->addItems(options);
+        selector->setCurrentIndex(qBound(0, settings.value("world/" + key, defaultIndex).toInt(),
+                                         static_cast<int>(options.size()) - 1));
+        QObject::connect(selector, &QComboBox::currentIndexChanged, &window,
+                         [&, key](int index) { settings.setValue("world/" + key, index); });
+        form->addRow(label, selector);
+        worldFields.insert(key, selector);
+    };
+    const QStringList levels{"Very Low", "Low", "Medium", "High", "Very High"};
+    addWorldField("simple_world_size", "&World size", {"Pocket", "Smaller", "Small", "Medium", "Large"}, 3);
+    addWorldField("simple_history", "&History", {"5 years", "50 years", "100 years", "250 years", "500 years"}, 2);
+    addWorldField("simple_civ_num", "&Civilizations", levels, 2);
+    addWorldField("simple_site_cap", "Maximum &sites", levels, 2);
+    addWorldField("simple_beast", "&Beasts", levels, 2);
+    addWorldField("simple_savagery", "Natural sava&gery", levels, 2);
+    addWorldField("simple_real_world_extinct", "E&xtinct creatures", {"Extinct", "Isolated", "Untamed Wilds", "Any Wilderness", "Domesticated"}, 2);
+    addWorldField("simple_minerals", "M&ineral occurrence", {"Very Rare", "Rare", "Sparse", "Frequent", "Everywhere"}, 4);
+    const auto worldSettings = [&] {
+        QVariantMap values;
+        for (auto it = worldFields.cbegin(); it != worldFields.cend(); ++it)
+            values.insert(it.key(), it.value()->currentIndex());
+        return values;
+    };
+    auto *worldScroll = new QScrollArea;
+    worldScroll->setFrameShape(QFrame::NoFrame);
+    worldScroll->setWidgetResizable(true);
+    worldScroll->setWidget(worldForm);
+    split->addWidget(worldScroll);
     split->addWidget(modPane);
     split->setCollapsible(0, false);
     split->setCollapsible(1, false);
-    split->setStretchFactor(0, 2);
+    split->setStretchFactor(0, 1);
     split->setStretchFactor(1, 1);
-    layout->addWidget(split, 3);
-    split->restoreState(settings.value("splitter").toByteArray());
+    const int savesTab = tabs->addTab(savePane, "&Saves");
+    const int worldTab = tabs->addTab(split, "&World Gen");
+    tabs->setCurrentIndex(settings.value("tab", savesTab).toInt() == worldTab ? worldTab : savesTab);
+    tabs->setStyle(paneStyle);
+    sections->addWidget(tabs);
+    layout->addWidget(sections, 1);
+    split->restoreState(settings.value("worldSplitter").toByteArray());
 
     const auto selectedMods = [&] {
         QStringList ids;
@@ -272,14 +345,15 @@ int main(int argc, char **argv)
     auto *presetsMenu = window.menuBar()->addMenu("&Presets");
     QObject::connect(presetsMenu, &QMenu::aboutToShow, &window, [&] {
         presetsMenu->clear();
-        auto *savePreset = presetsMenu->addAction("Save Mod Preset…");
+        auto *savePreset = presetsMenu->addAction("Save World Gen Preset…");
         QObject::connect(savePreset, &QAction::triggered, &window, [&] {
             bool accepted;
-            const auto name = QInputDialog::getText(&window, "Save Mod Preset", "Preset name",
+            const auto name = QInputDialog::getText(&window, "Save World Gen Preset", "Preset name",
                                                     QLineEdit::Normal, {}, &accepted).trimmed();
             if (accepted && !name.isEmpty()) {
                 auto presets = settings.value("presets").toMap();
-                presets.insert(name, selectedMods());
+                presets.insert(name, QVariantMap{{"mods", selectedMods()}, {"world", worldSettings()}});
+                settings.setValue("presetName", name);
                 settings.setValue("presets", presets);
             }
         });
@@ -288,7 +362,18 @@ int main(int argc, char **argv)
             presetsMenu->addSeparator();
         for (auto it = presets.cbegin(); it != presets.cend(); ++it) {
             auto *action = presetsMenu->addAction(it.key());
-            QObject::connect(action, &QAction::triggered, &window, [&, ids = it.value().toStringList()] { setMods(ids); });
+            action->setCheckable(true);
+            action->setChecked(settings.value("presetName").toString() == it.key());
+            QObject::connect(action, &QAction::triggered, &window, [&, name = it.key(), preset = it.value()] {
+                const auto values = preset.toMap();
+                setMods(values.isEmpty() ? preset.toStringList() : values.value("mods").toStringList());
+                const auto world = values.value("world").toMap();
+                for (auto value = world.cbegin(); value != world.cend(); ++value) {
+                    if (auto *field = worldFields.value(value.key()))
+                        field->setCurrentIndex(qBound(0, value.value().toInt(), field->count() - 1));
+                }
+                settings.setValue("presetName", name);
+            });
         }
         const auto imported = dfhackPresets();
         if (!imported.isEmpty())
@@ -296,31 +381,47 @@ int main(int argc, char **argv)
         for (const auto &preset : imported) {
             const auto ids = presetMods(preset);
             auto *action = presetsMenu->addAction(preset.toObject().value("name").toString() + " (DFHack)");
-            QObject::connect(action, &QAction::triggered, &window, [&, ids] { setMods(ids); });
+            action->setCheckable(true);
+            action->setChecked(settings.value("presetName").toString() == action->text());
+            QObject::connect(action, &QAction::triggered, &window, [&, ids, name = action->text()] {
+                setMods(ids);
+                settings.setValue("presetName", name);
+            });
         }
     });
 
 
     auto *log = new QPlainTextEdit;
+    log->setStyle(paneStyle);
     log->setReadOnly(true);
     log->setMaximumBlockCount(3000);
     log->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     log->setPlaceholderText("Launch diagnostics will appear here.");
     auto *logLabel = new QLabel("Launch &log");
     logLabel->setBuddy(log);
-    layout->addWidget(logLabel);
-    layout->addWidget(log, 2);
+    auto *logPane = new QWidget;
+    auto *logLayout = new QVBoxLayout(logPane);
+    logLayout->setContentsMargins(0, 0, 0, 0);
+    logLayout->addWidget(logLabel);
+    logLayout->addWidget(log);
+    sections->addWidget(logPane);
+    sections->setChildrenCollapsible(false);
+    sections->setStretchFactor(0, 3);
+    sections->setStretchFactor(1, 2);
+    sections->restoreState(settings.value("sections").toByteArray());
 
     auto *buttons = new QHBoxLayout;
     auto *open = new QPushButton("Open Run Logs");
-    auto *launch = new QPushButton("Play with DFHack");
-    auto *load = new QPushButton("Load Selected Save");
+    auto *launch = new QPushButton("Launch DF");
+    auto *generate = new QPushButton("Generate World");
+    auto *load = new QPushButton("Launch Save");
     auto *kill = new QPushButton("Force Quit DF");
     kill->setToolTip("Immediately stop the game launched here. Unsaved progress will be lost.");
     buttons->addWidget(open);
     buttons->addWidget(kill);
     buttons->addStretch();
     buttons->addWidget(launch);
+    buttons->addWidget(generate);
     buttons->addWidget(load);
     layout->addLayout(buttons);
 
@@ -335,7 +436,12 @@ int main(int argc, char **argv)
     bool running = false;
     bool killRequested = false;
     const auto updateButtons = [&] {
+        const bool onWorldTab = tabs->currentIndex() == worldTab;
+        launch->setVisible(onWorldTab);
+        generate->setVisible(onWorldTab);
+        load->setVisible(!onWorldTab);
         launch->setEnabled(!running);
+        generate->setEnabled(!running);
         load->setEnabled(!running && !saveName(saves->currentItem()).isEmpty());
         open->setEnabled(!runPath.isEmpty());
         kill->setEnabled(running && !killRequested);
@@ -365,7 +471,7 @@ int main(int argc, char **argv)
             updateButtons();
         }
     };
-    const auto startGame = [&](const QString &save) {
+    const auto startGame = [&](const QString &save, bool generateWorld = false) {
         if (running)
             return;
         log->clear();
@@ -399,7 +505,10 @@ int main(int argc, char **argv)
         }
         if (save.isEmpty()) {
             QSaveFile profile(run.filePath("mods.json"));
-            const auto data = QJsonDocument(QJsonArray::fromStringList(selectedMods())).toJson();
+            QJsonObject options{{"mods", QJsonArray::fromStringList(selectedMods())}};
+            if (generateWorld)
+                options.insert("world", QJsonObject::fromVariantMap(worldSettings()));
+            const auto data = QJsonDocument(options).toJson();
             if (!profile.open(QIODevice::WriteOnly) || profile.write(data) != data.size() || !profile.commit()) {
                 log->appendPlainText("Could not write the mod selection.");
                 return;
@@ -441,6 +550,11 @@ int main(int argc, char **argv)
         updateButtons();
     });
     QObject::connect(launch, &QPushButton::clicked, &window, [&] { startGame({}); });
+    QObject::connect(generate, &QPushButton::clicked, &window, [&] { startGame({}, true); });
+    QObject::connect(tabs, &QTabWidget::currentChanged, &window, [&](int tab) {
+        settings.setValue("tab", tab);
+        updateButtons();
+    });
     QObject::connect(saves, &QTreeWidget::currentItemChanged, &window, updateButtons);
     QObject::connect(load, &QPushButton::clicked, &window, [&] { loadItem(saves->currentItem()); });
     QObject::connect(saves, &QTreeWidget::itemActivated, &window, loadItem);
@@ -530,7 +644,8 @@ int main(int argc, char **argv)
     window.restoreGeometry(settings.value("geometry").toByteArray());
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &window, [&] {
         settings.setValue("geometry", window.saveGeometry());
-        settings.setValue("splitter", split->saveState());
+        settings.setValue("worldSplitter", split->saveState());
+        settings.setValue("sections", sections->saveState());
     });
     window.show();
     return app.exec();
