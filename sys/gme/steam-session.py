@@ -35,7 +35,10 @@ def main():
     present = has_controller(context)
     applied = present
     mode = ["-bigpicture"] if present and "steam://close/bigpicture" not in args else []
-    client = subprocess.Popen([gamescope, "-e", "--", steam, *mode, *args])
+    big_picture = bool(mode) or any(arg in ("-bigpicture", "-gamepadui", "-tenfoot",
+                                            "steam://open/bigpicture") for arg in args)
+    window_flags = ["--fullscreen"] if big_picture else []
+    client = subprocess.Popen([gamescope, "-e", *window_flags, "--", steam, *mode, *args])
     while True:
         try:
             return client.wait(timeout=2)
