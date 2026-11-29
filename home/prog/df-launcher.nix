@@ -32,12 +32,33 @@ let
       ' EXIT
       shift 2
     fi
+    mkdir -p "$HOME/.local/state/df-launcher"
+    exec 9>"$HOME/.local/state/df-launcher/saves.lock"
+    ${pkgs.util-linux}/bin/flock -n 9 || { echo "DF or save sync is already running."; exit 1; }
     cd "$1"
     shift
     if [ "$#" -eq 0 ]; then
       set -- --direct
     else
       set -- --direct-save "$1"
+    fi
+    if [ "''${DF_STEAM_OVERLAY:-0}" = 1 ]; then
+      # The client stays in the tray; inject the renderer only at the game boundary.
+      ${x86.steam}/bin/steam -silent >"''${DF_LAUNCHER_RUN_DIR:-$HOME/.local/state/df-launcher}/steam.log" 2>&1 9>&- &
+      ready=0
+      for attempt in $(seq 1 30); do
+        if [ -r "$HOME/.steam/steam.pid" ] && kill -0 "$(cat "$HOME/.steam/steam.pid")" 2>/dev/null; then
+          ready=1
+          break
+        fi
+        sleep 1
+      done
+      [ "$ready" = 1 ] || { echo "Steam did not start; try again or disable the overlay."; exit 1; }
+      export SteamAppId=975370 SteamGameId=975370
+      export DF_STEAM_RENDERER="$HOME/.local/share/Steam/ubuntu12_64/gameoverlayrenderer.so"
+    else
+      unset SteamAppId SteamGameId SteamOverlayGameId
+      export DISABLE_VK_LAYER_VALVE_steam_overlay_1=1
     fi
     common=$(dirname "$PWD")
     "$HOME/.local/share/df-launcher/capture" "$@" \
@@ -46,7 +67,10 @@ let
       "$common/SteamLinuxRuntime/scout-on-soldier-entry-point-v2" -- \
       "$PWD/dwarfort" --nosteam-dfhack
   '';
-  runtime = lib.optionalString (host == "air") "/run/current-system/sw/bin/df-game-runtime ";
+  saves = pkgs.writeShellScriptBin "df-launcher-saves" ''
+    exec ${pkgs.python3}/bin/python3 /home/lam/nix/apps/df-launcher/saves.py "$@"
+  '';
+  runtime = lib.optionalString (host == "air") "/run/current-system/sw/bin/df-game-runtime ${pkgs.dbus}/bin/dbus-run-session -- ";
   direct = pkgs.writeShellScriptBin "df-launcher-direct" ''
     if [ "$1" != --launch-log ]; then
       exec ${runtime}${launchGame} "$@"
@@ -63,7 +87,20 @@ let
   '';
 in
 {
-  home.packages = [ launcher direct ];
+  home.packages = [ launcher direct saves ];
+
+  systemd.user.services.df-save-sync = {
+    Unit.Description = "Synchronize Dwarf Fortress saves between top and book";
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${saves}/bin/df-launcher-saves sync";
+    };
+  };
+  systemd.user.timers.df-save-sync = {
+    Unit.Description = "Periodically synchronize Dwarf Fortress saves";
+    Timer = { OnStartupSec = "2m"; OnUnitInactiveSec = "5m"; };
+    Install.WantedBy = [ "timers.target" ];
+  };
 
   # Steam's runtime sees the home directory. Keep a standalone copy there
   # so the Steam launch option stays stable across system generations.
@@ -81,7 +118,7 @@ in
   '';
 
   xdg.desktopEntries.df-launcher = {
-    name = "Ultra Lazy Noob Launcher";
+    name = "ULNL - UltimateLazyNoobLauncher (for Dwarf Fortress)";
     genericName = "Dwarf Fortress Launcher";
     settings.Keywords = "Dwarf Fortress;DFHack;df-launcher;";
     exec = "${launcher}/bin/df-launcher";

@@ -120,14 +120,28 @@ fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsStri
         install_launcher_script("df-launcher-mod-profile", include_str!("mod-profile.lua"))?;
         command.env("DF_LAUNCHER_MOD_PROFILE", run.join("mods.json"));
     }
+    // Inject only in dwarfort: preloading into the runtime's shells can deadlock.
+    let mut game_preload = env::var("LD_PRELOAD").unwrap_or_default();
+    game_preload = game_preload.split([':', ' '])
+        .filter(|part| !part.contains("gameoverlayrenderer.so"))
+        .collect::<Vec<_>>().join(":");
+    if env::var("DF_STEAM_OVERLAY").as_deref() == Ok("1") {
+        let renderer = env::var("DF_STEAM_RENDERER").unwrap_or_default();
+        if !Path::new(&renderer).is_file() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "Steam overlay renderer is missing"));
+        }
+        game_preload = format!("{renderer}:{game_preload}");
+        command.env_remove("DISABLE_VK_LAYER_VALVE_steam_overlay_1");
+    }
+    command.env("LD_PRELOAD", &game_preload);
     let ambience = env::var_os("HOME").map(PathBuf::from)
         .map(|home| home.join(".local/share/df-launcher/ambience.so"));
     if env::var_os("DF_AMBIENCE_FIX").as_deref() != Some(OsStr::new("0")) {
         if let Some(ambience) = ambience.filter(|path| path.is_file()) {
             let mut preload = ambience.into_os_string();
-            if let Some(existing) = env::var_os("LD_PRELOAD").filter(|s| !s.is_empty()) {
+            if !game_preload.is_empty() {
                 preload.push(":");
-                preload.push(existing);
+                preload.push(&game_preload);
             }
             writeln!(report, "Ambience repair preload: {preload:?}")?;
             command.env("LD_PRELOAD", preload);

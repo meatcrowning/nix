@@ -151,3 +151,22 @@ with tempfile.TemporaryDirectory(prefix="df-ambience-capture-") as temporary:
         for run, child in launches:
             (run / "kill-request").touch()
             child.wait(timeout=5)
+
+    # A fake renderer proves overlay injection happens at the game boundary.
+    child = root / "overlay-child.py"
+    child.write_text("import os,json; print(json.dumps(dict(os.environ)))\n")
+    renderer = root / "gameoverlayrenderer.so"
+    renderer.symlink_to(library)
+    for enabled in ("0", "1"):
+        run = root / ("overlay-" + enabled)
+        run.mkdir()
+        environment = dict(os.environ, HOME=str(home), DF_STEAM_OVERLAY=enabled,
+                           DF_STEAM_RENDERER=str(renderer), DF_AMBIENCE_FIX="0",
+                           DISABLE_VK_LAYER_VALVE_steam_overlay_1="1")
+        environment.pop("LD_PRELOAD", None)
+        result = subprocess.run([str(binary), "--capture-game", str(run), sys.executable, str(child)],
+                                cwd=root, env=environment, capture_output=True, text=True, check=True)
+        recorded = json.loads(result.stdout)
+        assert (str(renderer) in recorded["LD_PRELOAD"]) == (enabled == "1")
+        assert ("DISABLE_VK_LAYER_VALVE_steam_overlay_1" in recorded) == (enabled == "0")
+    print("overlay switch at game boundary passed")

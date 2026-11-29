@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QCheckBox>
 #include <QMainWindow>
 #include <QTabWidget>
 #include <QFormLayout>
@@ -164,7 +165,7 @@ QString saveName(const QTreeWidgetItem *item)
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    app.setApplicationName("Ultra Lazy Noob Launcher");
+    app.setApplicationName("ULNL - UltimateLazyNoobLauncher (for Dwarf Fortress)");
     app.setDesktopFileName("df-launcher");
     const bool check = app.arguments().contains("--check");
     if (check && app.platformName() != "offscreen")
@@ -199,9 +200,7 @@ int main(int argc, char **argv)
     saves->header()->setStretchLastSection(false);
     saves->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     saves->header()->setSectionResizeMode(1, QHeaderView::Stretch);
-    auto *saveLabel = new QLabel("&Saved games");
-    saveLabel->setBuddy(saves);
-    saveLayout->addWidget(saveLabel);
+    saves->setAccessibleName("Saved games");
     saveLayout->addWidget(saves);
 
     auto *modPane = new QWidget;
@@ -209,9 +208,7 @@ int main(int argc, char **argv)
     modLayout->setContentsMargins(0, 0, 0, 0);
     auto *mods = new QListWidget;
     mods->setStyle(paneStyle);
-    auto *modLabel = new QLabel("&Mods for new worlds");
-    modLabel->setBuddy(mods);
-    modLayout->addWidget(modLabel);
+    mods->setAccessibleName("Mods for new worlds");
     modLayout->addWidget(mods);
     auto *worldForm = new QWidget;
     auto *form = new QFormLayout(worldForm);
@@ -395,14 +392,14 @@ int main(int argc, char **argv)
     log->setStyle(paneStyle);
     log->setReadOnly(true);
     log->setMaximumBlockCount(3000);
-    log->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    auto logFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    logFont.setPointSizeF(app.font().pointSizeF());
+    log->setFont(logFont);
     log->setPlaceholderText("Launch diagnostics will appear here.");
-    auto *logLabel = new QLabel("Launch &log");
-    logLabel->setBuddy(log);
+    log->setAccessibleName("Launch log");
     auto *logPane = new QWidget;
     auto *logLayout = new QVBoxLayout(logPane);
     logLayout->setContentsMargins(0, 0, 0, 0);
-    logLayout->addWidget(logLabel);
     logLayout->addWidget(log);
     sections->addWidget(logPane);
     sections->setChildrenCollapsible(false);
@@ -420,6 +417,13 @@ int main(int argc, char **argv)
     buttons->addWidget(open);
     buttons->addWidget(kill);
     buttons->addStretch();
+    auto *steam = new QCheckBox("Steam overlay");
+    steam->setToolTip("Start Steam in the tray and enable its overlay. Unchecked: launch without Steam.");
+    steam->setChecked(settings.value("steamOverlay", false).toBool());
+    QObject::connect(steam, &QCheckBox::toggled, &window, [&](bool enabled) {
+        settings.setValue("steamOverlay", enabled);
+    });
+    buttons->addWidget(steam);
     buttons->addWidget(launch);
     buttons->addWidget(generate);
     buttons->addWidget(load);
@@ -434,15 +438,26 @@ int main(int argc, char **argv)
     QString runPath;
     QHash<QString, qint64> offsets;
     bool running = false;
+    bool syncing = false;
+    auto *sync = new QProcess(&window);
+    auto *saveTools = window.menuBar()->addMenu("&Saves");
+    auto *syncNow = saveTools->addAction("Sync now");
+    auto *openSaves = saveTools->addAction("Open saves folder");
+    auto *syncStatus = new QLabel;
+    syncStatus->setTextFormat(Qt::PlainText);
+    syncStatus->setWordWrap(true);
+    saveLayout->addWidget(syncStatus);
     bool killRequested = false;
     const auto updateButtons = [&] {
         const bool onWorldTab = tabs->currentIndex() == worldTab;
         launch->setVisible(onWorldTab);
         generate->setVisible(onWorldTab);
         load->setVisible(!onWorldTab);
-        launch->setEnabled(!running);
-        generate->setEnabled(!running);
-        load->setEnabled(!running && !saveName(saves->currentItem()).isEmpty());
+        steam->setEnabled(!running && !syncing);
+        syncNow->setEnabled(!running && !syncing);
+        launch->setEnabled(!running && !syncing);
+        generate->setEnabled(!running && !syncing);
+        load->setEnabled(!running && !syncing && !saveName(saves->currentItem()).isEmpty());
         open->setEnabled(!runPath.isEmpty());
         kill->setEnabled(running && !killRequested);
     };
@@ -471,7 +486,26 @@ int main(int argc, char **argv)
             updateButtons();
         }
     };
+    QString pendingSave;
+    bool pendingWorld = false;
+    bool pendingLaunch = false;
+    bool launchAfterSync = false;
+    const auto beginSync = [&] {
+        if (syncing || running)
+            return;
+        syncing = true;
+        syncStatus->setText("Syncing saves…");
+        updateButtons();
+        sync->start("df-launcher-saves", {"sync"});
+    };
     const auto startGame = [&](const QString &save, bool generateWorld = false) {
+        if (!launchAfterSync) {
+            pendingSave = save;
+            pendingWorld = generateWorld;
+            pendingLaunch = true;
+            beginSync();
+            return;
+        }
         if (running)
             return;
         log->clear();
@@ -526,6 +560,7 @@ int main(int argc, char **argv)
         launcher.setArguments(arguments);
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.remove("QT_PLUGIN_PATH");
+        environment.insert("DF_STEAM_OVERLAY", steam->isChecked() ? "1" : "0");
         launcher.setProcessEnvironment(environment);
         launcher.setProcessChannelMode(QProcess::MergedChannels);
         launcher.setStandardOutputFile(run.filePath("host.log"));
@@ -581,7 +616,7 @@ int main(int argc, char **argv)
         for (const auto &world : worlds)
             snapshot.append(world.filePath() + '\n' + QString::number(world.size()) + '\n'
                             + QString::number(world.lastModified().toMSecsSinceEpoch()));
-        saveLabel->setText(worlds.isEmpty() ? "No saved games found" : "&Saved games");
+        saves->setToolTip(worlds.isEmpty() ? "No saved games found" : saveDirectory().path());
         if (snapshot == previousSaves)
             return;
         previousSaves = snapshot;
@@ -630,16 +665,51 @@ int main(int argc, char **argv)
         if (selection || first)
             saves->setCurrentItem(selection ? selection : first);
     };
+    QObject::connect(openSaves, &QAction::triggered, &window, [&] {
+        QDir().mkpath(saveDirectory().path());
+        QDesktopServices::openUrl(QUrl::fromLocalFile(saveDirectory().path()));
+    });
+    QObject::connect(syncNow, &QAction::triggered, &window, beginSync);
+    const auto syncFinished = [&] {
+        if (!syncing)
+            return;
+        syncing = false;
+        const auto message = QString::fromUtf8(sync->readAllStandardOutput() + sync->readAllStandardError()).trimmed();
+        syncStatus->setText(message.isEmpty() ? "Save sync unavailable; playing offline." : message);
+        syncStatus->setToolTip(syncStatus->text());
+        refreshSaves();
+        updateButtons();
+        if (pendingLaunch) {
+            pendingLaunch = false;
+            launchAfterSync = true;
+            startGame(pendingSave, pendingWorld);
+            launchAfterSync = false;
+        }
+    };
+    QObject::connect(sync, &QProcess::finished, &window, syncFinished);
+    QObject::connect(sync, &QProcess::errorOccurred, &window, [&](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            syncFinished();
+    });
+    QTimer syncTimer;
+    QObject::connect(&syncTimer, &QTimer::timeout, &window, beginSync);
+    syncTimer.start(300000);
     QTimer saveTimer;
     QObject::connect(&saveTimer, &QTimer::timeout, &window, refreshSaves);
     saveTimer.start(2000);
     QTimer logTimer;
-    QObject::connect(&logTimer, &QTimer::timeout, &window, pollLog);
+    QObject::connect(&logTimer, &QTimer::timeout, &window, [&] {
+        const bool wasRunning = running;
+        pollLog();
+        if (wasRunning && !running)
+            beginSync();
+    });
     logTimer.start(200);
     refreshSaves();
     updateButtons();
     if (check)
         return 0;
+    QTimer::singleShot(0, &window, beginSync);
     window.resize(1000, 620);
     window.restoreGeometry(settings.value("geometry").toByteArray());
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &window, [&] {
