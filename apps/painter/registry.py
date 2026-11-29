@@ -394,6 +394,21 @@ class Registry:
 
     # -- building a job -----------------------------------------------------
 
+    def label_for(self, entry: Entry) -> str:
+        """The selector's label: a finetune named in `model_labels` keeps its
+        family's graph and contracts but must not read as the stock model."""
+        fam = self.family_of(entry) or {}
+        for tag, label in (fam.get("model_labels") or {}).items():
+            if tag in entry.name.lower():
+                return label
+        return fam.get("label", entry.family or "unknown")
+
+    def turbo_for(self, entry: Entry) -> dict:
+        """The distillation LoRA a step-distilled checkpoint is published to
+        run with, or {} — tied to exact filenames like the SFT correction."""
+        spec = (self.family_of(entry) or {}).get("turbo") or {}
+        return spec if entry.name in spec.get("models", []) else {}
+
     def defaults_for(self, entry: Entry) -> dict:
         fam = self.family_of(entry) or {}
         d = dict(fam.get("defaults") or {})
@@ -707,6 +722,31 @@ class Registry:
                 patch = g.add_node("LoraLoaderModelOnly", {
                     "model": source, "lora_name": asset.name,
                     "strength_model": strength}, "moss_destripe")
+                g.retarget(source, [patch, 0], skip={patch})
+
+        # Kromoss OPD-priming is primed for distillation and published to be
+        # sampled through its own 8-step LoRA (CFG 1, no negative branch). It
+        # rides on the model, not the shared stack, so it never reaches Base.
+        turbo = self.turbo_for(entry)
+        if turbo:
+            try:
+                strength = float(p.get("moss_turbo_strength", turbo.get("strength", 1.0)))
+            except (TypeError, ValueError) as exc:
+                raise G.GraphError("Turbo LoRA strength must be between 0 and 2") from exc
+            if not math.isfinite(strength) or not 0 <= strength <= 2:
+                raise G.GraphError("Turbo LoRA strength must be between 0 and 2")
+            p["moss_turbo_strength"] = strength
+            p["moss_turbo_lora"] = turbo["file"] if strength else ""
+            if strength:
+                asset = self.find(turbo["file"])
+                if asset is None or asset.role != "lora":
+                    raise G.GraphError("The Kromoss turbo LoRA is missing; run "
+                                       "python3 apps/painter/tools/install-moss-destripe.py --turbo "
+                                       "on the ComfyUI host")
+                source = [g.id_of("loader"), 0]
+                patch = g.add_node("LoraLoaderModelOnly", {
+                    "model": source, "lora_name": asset.name,
+                    "strength_model": strength}, "moss_turbo")
                 g.retarget(source, [patch, 0], skip={patch})
 
         # --- sampling --------------------------------------------------------

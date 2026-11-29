@@ -15,12 +15,24 @@
   },
   "vae": {
     "arch": "flux2",
-    "prefer": ["moss-image-vae.safetensors"]
+    "prefer": [
+      "moss-image-vae.safetensors"
+    ]
   },
   "reference_images": true,
   "supports_patches": false,
   "supports_loras": true,
-  "toggles": {"negpip": false, "model_sampling": false},
+  "lora": {
+    "aliases": {
+      "proj.q": "proj.qkv",
+      "proj.k": "proj.qkv",
+      "proj.v": "proj.qkv"
+    }
+  },
+  "toggles": {
+    "negpip": false,
+    "model_sampling": false
+  },
   "defaults": {
     "reference_fit": "normal",
     "reference_positive": true,
@@ -48,5 +60,31 @@
     "sha256": "fcd0d025f6a62dfe3171ab11fe9b3119eac735e22b94913c4efe45d8c69c2da9",
     "source": "https://huggingface.co/nynxz/MOSS-Image#sft-destripe-lora"
   },
-  "resolution": {"megapixels": 1.0, "multiple": 16, "aspect": "1:1"}
+  "turbo": {
+    "models": [
+      "kromoss_int8_convrot_OPD-priming.safetensors",
+      "kromoss_bf16_OPD-priming.safetensors"
+    ],
+    "file": "kromoss_opd-priming_8-steps-dmd-lora_cfg-static_20000.safetensors",
+    "strength": 1.0,
+    "url": "https://huggingface.co/lodestones/Kromoss/resolve/f2267fbae7c038441b8d3bd8b7c90f2107ce58f4/experimental/opd-priming-8-steps-dmd-lora_cfg-static_20000.safetensors",
+    "sha256": "bb4cca3914baab61211854364f8bd01a60c6a3fc7536055c772a0103c848cf9f",
+    "source": "https://huggingface.co/lodestones/Kromoss/blob/f2267fbae7c038441b8d3bd8b7c90f2107ce58f4/experimental/README.md"
+  },
+  "resolution": {
+    "megapixels": 1.0,
+    "multiple": 16,
+    "aspect": "1:1"
+  },
+  "model_labels": {
+    "kromoss": "Kromoss"
+  },
+  "variants": {
+    "opd-priming": {
+      "steps": 8,
+      "cfg": 1.0,
+      "scheduler": "simple",
+      "slg_single_layers": ""
+    }
+  }
 }

@@ -43,6 +43,14 @@ def main():
     graph['correction']['inputs']['lora_name'] = fix['file']
     graph['correction'].pop('_meta')
     assert outmeta.params_from_graph(graph)['loras'] == expected
+    turbo = outmeta._moss_family()['turbo']
+    graph['base']['inputs']['unet_name'] = turbo['models'][0]
+    graph['correction']['inputs'].update(lora_name=turbo['file'], strength_model=1.0)
+    p = outmeta.params_from_graph(graph)
+    assert p['loras'] == expected and p['moss_turbo_lora'] == turbo['file']
+    assert p['moss_turbo_strength'] == 1.0 and 'moss_destripe_lora' not in p
+    graph['base']['inputs']['unet_name'] = fix['models'][0]
+    graph['correction']['inputs'].update(lora_name=fix['file'], strength_model=1.5)
     for cls in ('KSampler', 'SamplerCustom', 'SamplerCustomAdvanced'):
         graph['sampler']['class_type'] = cls
         assert outmeta.params_from_graph(graph)['loras'] == expected

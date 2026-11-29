@@ -362,7 +362,8 @@ Item {
         root.defaultsFor = App.selectedName
         var g = clone(gen)
         g.moss_layout = ({})
-        g.slg_single_layers = "22"; g.slg_start_percent = 0; g.slg_end_percent = 1
+        g.slg_single_layers = d.slg_single_layers !== undefined ? d.slg_single_layers : "22"
+        g.slg_start_percent = 0; g.slg_end_percent = 1
         g.system_prompt = d.system_prompt !== undefined ? d.system_prompt : ""
         g.krea_sampling = d.krea_sampling || "native"
         g.krea_shift = d.krea_shift !== undefined ? d.krea_shift : 1.15

@@ -312,6 +312,50 @@ def main():
                 raise AssertionError("invalid Destripe strength accepted")
         for name in ("moss-base-int8.safetensors", "moss-sft-int8.safetensors"):
             assert not G.Graph(reg.build(reg.find(name), {})["prompt"]).has("moss_destripe")
+        # Kromoss OPD-priming: own label, 8-step defaults and its turbo LoRA on
+        # the model (never the shared stack); plain Kromoss stays stock MOSS.
+        turbo = reg.families["moss_image"]["turbo"]
+        opd = root / "diffusion_models" / turbo["models"][0]
+        plain = root / "diffusion_models/kromoss_int8_convrot.safetensors"
+        for path in (opd, plain):
+            path.write_bytes((root / "diffusion_models/moss-base-int8.safetensors").read_bytes())
+        reg.scan(use_cache=False)
+        entry = reg.find(opd.name)
+        assert reg.label_for(entry) == "Kromoss" and reg.label_for(reg.find(plain.name)) == "Kromoss"
+        assert reg.label_for(reg.find("moss-base-int8.safetensors")) == "MOSS-Image"
+        d = reg.defaults_for(entry)
+        assert (d["steps"], d["cfg"], d["scheduler"], d["slg_single_layers"]) == (8, 1.0, "simple", "")
+        assert reg.defaults_for(reg.find(plain.name))["steps"] == 50
+        try:
+            reg.build(entry, {})
+        except G.GraphError as exc:
+            assert "turbo LoRA is missing" in str(exc)
+        else:
+            raise AssertionError("missing turbo LoRA silently ignored")
+        assert not G.Graph(reg.build(entry, {"moss_turbo_strength": 0})["prompt"]).has("moss_turbo")
+        fixture(root / "loras" / turbo["file"], {
+            "diffusion_model.layers.0.proj.q.lora_down.weight": [1, 4096],
+            "diffusion_model.layers.0.proj.q.lora_up.weight": [4096, 1]})
+        reg.scan(use_cache=False)
+        entry = reg.find(opd.name)
+        built = reg.build(entry, {"loras": stack})
+        graph = G.Graph(built["prompt"])
+        assert graph.node("moss_turbo")["inputs"]["model"] == [graph.id_of("loader"), 0]
+        assert graph.node("moss_turbo")["inputs"]["strength_model"] == 1.0
+        assert graph.node("lora0")["inputs"]["model"] == [graph.id_of("moss_turbo"), 0]
+        assert built["params"]["moss_turbo_lora"] == turbo["file"]
+        assert not graph.has("moss_destripe")
+        for name in ("moss-base-int8.safetensors", plain.name):
+            assert not G.Graph(reg.build(reg.find(name), {})["prompt"]).has("moss_turbo")
+        for invalid in (-1, 3, float('nan'), 'bad'):
+            try:
+                reg.build(entry, {"moss_turbo_strength": invalid})
+            except G.GraphError:
+                pass
+            else:
+                raise AssertionError("invalid turbo strength accepted")
+        opd.unlink(); plain.unlink()
+        reg.scan(use_cache=False)
         # Architecture detection survives renaming and doesn't steal other Qwens.
         h = F.Header({"language_model.layers.0.linear_attn.A_log": {"shape": [32]},
                       "language_model.layers.0.input_layernorm.weight": {"shape": [4096]}}, {}, "safetensors")

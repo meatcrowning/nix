@@ -75,15 +75,20 @@ def _saved_params(own, graph):
     # empty stack is authoritative; only recover a genuinely unrecorded field.
     if isinstance(params, dict) and 'loras' not in params:
         recovered = params_from_graph(graph) or {}
-        for key in ('loras', 'moss_destripe_lora', 'moss_destripe_strength'):
+        for key in ('loras', 'moss_destripe_lora', 'moss_destripe_strength',
+                    'moss_turbo_lora', 'moss_turbo_strength'):
             if key in recovered and key not in params:
                 params[key] = recovered[key]
     return params
 
 
 @lru_cache(maxsize=1)
+def _moss_family():
+    return json.loads((Path(__file__).parent / 'families/moss_image.json').read_text())
+
+
 def _moss_correction():
-    return json.loads((Path(__file__).parent / 'families/moss_image.json').read_text())['destripe']
+    return _moss_family()['destripe']
 
 
 def _nodes_of(graph: dict, *class_names):
@@ -190,8 +195,13 @@ def _model_loras(graph, sampler, model_name):
                 fix = _moss_correction()
                 automatic = (model_name in fix['models'] and name == fix['file']
                              and parent.get('class_type') in ('UNETLoader', 'UnetLoaderGGUF'))
+                turbo = _moss_family().get('turbo') or {}
                 if role == 'moss_destripe' or automatic:
-                    correction = dict(moss_destripe_lora=name, moss_destripe_strength=strength)
+                    correction.update(moss_destripe_lora=name, moss_destripe_strength=strength)
+                elif role == 'moss_turbo' or (model_name in turbo.get('models', ())
+                                              and name == turbo.get('file')
+                                              and parent.get('class_type') in ('UNETLoader', 'UnetLoaderGGUF')):
+                    correction.update(moss_turbo_lora=name, moss_turbo_strength=strength)
                 else:
                     row = dict(name=name, strength=strength,
                                patches_clip=node['class_type'] == 'LoraLoader')

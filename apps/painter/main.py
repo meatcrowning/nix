@@ -554,7 +554,7 @@ class _RegistryScanJob(QRunnable):
                 rows.append({
                     "entry": entry, "name": entry.name,
                     "family": entry.family or "unknown",
-                    "label": (fam or {}).get("label", entry.family or "unknown"),
+                    "label": reg.label_for(entry) if fam else (entry.family or "unknown"),
                     "pairing": desc, "quant": entry.quant or "",
                     "size": _human(entry.size),
                     "problem": "; ".join(pairing["problems"]),
@@ -1590,7 +1590,7 @@ class Painter(QObject):
         pairing = self.reg.pair(entry)
         self._enc_name = getattr(pairing["encoder"], "name", "")
         self._vae_name = getattr(pairing["vae"], "name", "")
-        self._fam_label = (pairing["family"] or {}).get("label", entry.family or "")
+        self._fam_label = self.reg.label_for(entry) if pairing["family"] else (entry.family or "")
         ok, bad = self.reg.compatible_loras(entry)
         rows = [{"name": e.name, "ok": True, "reason": v["reason"],
                  "score": v["score"], "patches_clip": e.patches_clip}

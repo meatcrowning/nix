@@ -211,6 +211,14 @@ saves remain in the recovery journal. Derivative preparation never waits on the
 UI thread; drag payloads activate when ready. Preview decoding retains only the
 active and newest frame.
 
+Kromoss (lodestones' MOSS-Image Base finetune) stays in the `moss_image` family
+so layout, references and heatmaps apply; `model_labels` only renames its
+selector row. Its OPD-priming checkpoints are distillation-primed: the family's
+`turbo` block attaches their pinned 8-step LoRA by exact filename as
+`moss_turbo` (like the SFT `destripe` correction, outside the shared LoRA stack;
+`moss_turbo_strength` 0 disables it), and the `opd-priming` variant defaults to
+8 steps, CFG 1, simple. Install with `tools/install-moss-destripe.py --turbo`.
+
 MOSS references use `PainterMossReference` chains (no fixed slot count) and
 `PainterMossReferenceEncode` in the existing live backend module. One Reference
 MP budget applies per image after `reference_fit`: normal preserves proportions,
