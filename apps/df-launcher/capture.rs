@@ -73,12 +73,13 @@ fn install_linux_shims() -> io::Result<()> {
     Ok(())
 }
 
-fn install_save_loader() -> io::Result<()> {
+fn install_launcher_script(name: &str, script: &str) -> io::Result<()> {
+    let init = format!("# Owned by Dwarf Fortress Launcher.\n{name}\n");
     for (path, contents) in [
-        ("dfhack-config/scripts/df-launcher-load-save.lua", include_str!("load-save.lua")),
-        ("dfhack-config/init/dfhack.df-launcher-load-save.init", "# Owned by Dwarf Fortress Launcher.\ndf-launcher-load-save\n"),
+        (format!("dfhack-config/scripts/{name}.lua"), script),
+        (format!("dfhack-config/init/dfhack.{name}.init"), &init),
     ] {
-        let path = Path::new(path);
+        let path = Path::new(&path);
         if fs::read_to_string(path).ok().as_deref() == Some(contents) {
             continue;
         }
@@ -106,7 +107,7 @@ fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsStri
     command.args(args);
     if let Some(save) = save {
         writeln!(report, "Preparing automatic loading for {save:?}")?;
-        if let Err(error) = install_save_loader() {
+        if let Err(error) = install_launcher_script("df-launcher-load-save", include_str!("load-save.lua")) {
             let summary = format!("Could not prepare automatic save loading: {error}");
             writeln!(report, "{summary}")?;
             fs::write(run.join("game-result.txt"), format!("Game: {summary}\n"))?;
@@ -115,6 +116,9 @@ fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsStri
         writeln!(report, "Requested save: {save:?}")?;
         command.env("DF_LAUNCHER_SAVE", save);
         command.env("DF_LAUNCHER_SAVE_LOG", run.join("save-load.txt"));
+    } else if run.join("mods.json").is_file() {
+        install_launcher_script("df-launcher-mod-profile", include_str!("mod-profile.lua"))?;
+        command.env("DF_LAUNCHER_MOD_PROFILE", run.join("mods.json"));
     }
     let ambience = env::var_os("HOME").map(PathBuf::from)
         .map(|home| home.join(".local/share/df-launcher/ambience.so"));
@@ -148,24 +152,24 @@ fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsStri
         Ok(mut child) => {
             writeln!(report, "Game process started (PID {})", child.id())?;
             let maps = format!("/proc/{}/maps", child.id());
-            let mut status = None;
             let mut overlay = None;
-            for _ in 0..40 {
-                if let Ok(contents) = fs::read_to_string(&maps) {
-                    if let Some(mapping) = contents.lines().find(|line| line.contains("/gameoverlayrenderer.so")) {
-                        overlay = Some(mapping.to_owned());
-                        break;
-                    }
+            let mut scans = 0;
+            let result = loop {
+                if let Some(status) = child.try_wait()? {
+                    break Ok(status);
                 }
-                status = child.try_wait()?;
-                if status.is_some() {
-                    break;
+                if run.join("kill-request").is_file() {
+                    child.kill()?;
+                    writeln!(report, "Force-killed the game at the launcher's request")?;
+                    break child.wait();
                 }
-                thread::sleep(Duration::from_millis(250));
-            }
-            let result = match status {
-                Some(status) => Ok(status),
-                None => child.wait(),
+                if overlay.is_none() && scans < 40 {
+                    overlay = fs::read_to_string(&maps).ok().and_then(|contents| {
+                        contents.lines().find(|line| line.contains("/gameoverlayrenderer.so")).map(str::to_owned)
+                    });
+                    scans += 1;
+                }
+                thread::sleep(Duration::from_millis(100));
             };
             if let Some(mapping) = overlay {
                 writeln!(report, "Overlay mapped: {mapping}")?;

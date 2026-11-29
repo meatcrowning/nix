@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 binary = Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory(prefix="df-ambience-capture-") as temporary:
@@ -118,3 +119,35 @@ with tempfile.TemporaryDirectory(prefix="df-ambience-capture-") as temporary:
     assert "Game: Exited with code 23" in (run / "game.txt").read_text()
     assert "Game runtime: Exited with code 23" in (run / "run.txt").read_text()
     print("launcher diagnostics passed")
+
+    # A force-quit request is scoped to one run, even when another game is alive.
+    game.write_text('#!/bin/sh\nprintf "%s\\n" "${DF_LAUNCHER_MOD_PROFILE-unset}"\nexec sleep 30\n')
+    launches = []
+    try:
+        for label, args in (("profile play", ["--direct"]), ("profile save", ["--direct-save", save])):
+            run = root / label
+            run.mkdir()
+            (run / "host.log").touch()
+            (run / "mods.json").write_text('["selected_mod"]\n')
+            child = subprocess.Popen([str(binary), *args, *runtime_command], cwd=work,
+                                     env=dict(environment, DF_LAUNCHER_RUN_DIR=str(run)))
+            launches.append((run, child))
+        for run, child in launches:
+            deadline = time.monotonic() + 5
+            output = run / "game-stdout.txt"
+            while (not output.exists() or output.stat().st_size == 0) and time.monotonic() < deadline:
+                assert child.poll() is None
+                time.sleep(0.05)
+            expected = run / "mods.json" if run.name == "profile play" else "unset"
+            assert output.read_text().strip() == str(expected)
+        for run, child in launches:
+            (run / "kill-request").touch()
+            assert child.wait(timeout=5) == 137
+            assert "Terminated by signal 9" in (run / "result.txt").read_text()
+            if run.name == "profile play":
+                assert launches[1][1].poll() is None
+        print("run-scoped force quit and mod profile passed")
+    finally:
+        for run, child in launches:
+            (run / "kill-request").touch()
+            child.wait(timeout=5)

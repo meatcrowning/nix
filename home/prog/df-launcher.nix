@@ -24,6 +24,12 @@ let
     if [ "$1" = --launch-log ]; then
       export DF_LAUNCHER_RUN_DIR="$2"
       export PRESSURE_VESSEL_VERBOSE=1
+      # A running Air VM can accept a command before the host caller returns.
+      # Record completion where the game actually runs.
+      trap 'result=$?
+        printf "Launcher exited with code %s\n" "$result" > "$DF_LAUNCHER_RUN_DIR/guest-exit.pending"
+        mv -T "$DF_LAUNCHER_RUN_DIR/guest-exit.pending" "$DF_LAUNCHER_RUN_DIR/launcher-exit.txt"
+      ' EXIT
       shift 2
     fi
     cd "$1"
@@ -34,7 +40,7 @@ let
       set -- --direct-save "$1"
     fi
     common=$(dirname "$PWD")
-    exec "$HOME/.local/share/df-launcher/capture" "$@" \
+    "$HOME/.local/share/df-launcher/capture" "$@" \
       ${x86.steam.run}/bin/steam-run \
       "$common/SteamLinuxRuntime_soldier/_v2-entry-point" --verb=waitforexitandrun -- \
       "$common/SteamLinuxRuntime/scout-on-soldier-entry-point-v2" -- \
@@ -49,8 +55,10 @@ let
     printf '%s\n' ${lib.escapeShellArg (if host == "air" then "Entering the Air microVM for the x86 Steam runtime." else "Entering the x86 Steam runtime.")}
     ${runtime}${launchGame} "$@"
     result=$?
-    printf 'Launcher exited with code %s\n' "$result" > "$run/launcher-exit.pending"
-    mv -T "$run/launcher-exit.pending" "$run/launcher-exit.txt"
+    if [ "$result" -ne 0 ] && [ ! -e "$run/launcher-exit.txt" ]; then
+      printf 'Launcher runtime exited with code %s\n' "$result" > "$run/host-exit.pending"
+      mv -nT "$run/host-exit.pending" "$run/launcher-exit.txt"
+    fi
     exit "$result"
   '';
 in

@@ -1,4 +1,20 @@
 #include <QApplication>
+#include <QMainWindow>
+#include <QMenuBar>
+#include <QMenu>
+#include <QLineEdit>
+#include <QSignalBlocker>
+#include <QSet>
+#include <QInputDialog>
+#include <QListWidget>
+#include <QSettings>
+#include <QSaveFile>
+#include <QSplitter>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QDirIterator>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -131,9 +147,16 @@ int main(int argc, char **argv)
         ? QDir::homePath() + "/.local/share/Steam/steamapps/common/Dwarf Fortress"
         : QDir(override).absolutePath();
     const auto common = QFileInfo(game).absolutePath();
-    QWidget window;
+    QSettings settings("df-launcher", "launcher");
+    QMainWindow window;
     window.setWindowTitle(app.applicationName());
-    auto *layout = new QVBoxLayout(&window);
+    auto *content = new QWidget;
+    window.setCentralWidget(content);
+    auto *layout = new QVBoxLayout(content);
+    auto *split = new QSplitter(Qt::Horizontal);
+    auto *savePane = new QWidget;
+    auto *saveLayout = new QVBoxLayout(savePane);
+    saveLayout->setContentsMargins(0, 0, 0, 0);
     auto *saves = new QTreeWidget;
     saves->setHeaderLabels({"Save", "Fortress", "Year", "Last saved", "File size"});
     saves->setAlternatingRowColors(true);
@@ -143,8 +166,140 @@ int main(int argc, char **argv)
     saves->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     auto *saveLabel = new QLabel("&Saved games");
     saveLabel->setBuddy(saves);
-    layout->addWidget(saveLabel);
-    layout->addWidget(saves, 3);
+    saveLayout->addWidget(saveLabel);
+    saveLayout->addWidget(saves);
+
+    auto *modPane = new QWidget;
+    auto *modLayout = new QVBoxLayout(modPane);
+    modLayout->setContentsMargins(0, 0, 0, 0);
+    auto *mods = new QListWidget;
+    auto *modLabel = new QLabel("&Mods for new worlds");
+    modLabel->setBuddy(mods);
+    modLayout->addWidget(modLabel);
+    modLayout->addWidget(mods);
+    split->addWidget(savePane);
+    split->addWidget(modPane);
+    split->setCollapsible(0, false);
+    split->setCollapsible(1, false);
+    split->setStretchFactor(0, 2);
+    split->setStretchFactor(1, 1);
+    layout->addWidget(split, 3);
+    split->restoreState(settings.value("splitter").toByteArray());
+
+    const auto selectedMods = [&] {
+        QStringList ids;
+        for (int i = 0; i < mods->count(); ++i) {
+            const auto *item = mods->item(i);
+            if (item->checkState() == Qt::Checked)
+                ids.append(item->data(Qt::UserRole).toString());
+        }
+        return ids;
+    };
+    const auto setMods = [&](const QStringList &ids) {
+        QSignalBlocker blocker(mods);
+        int destination = 0;
+        for (const auto &id : ids) {
+            for (int i = destination; i < mods->count(); ++i) {
+                if (mods->item(i)->data(Qt::UserRole).toString() == id) {
+                    if (i != destination)
+                        mods->insertItem(destination, mods->takeItem(i));
+                    ++destination;
+                    break;
+                }
+            }
+        }
+        for (int i = 0; i < mods->count(); ++i) {
+            auto *item = mods->item(i);
+            item->setCheckState(ids.contains(item->data(Qt::UserRole).toString()) ? Qt::Checked : Qt::Unchecked);
+        }
+        settings.setValue("mods", selectedMods());
+    };
+    const auto dataRoot = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+        + "/Bay 12 Games/Dwarf Fortress";
+    const auto modRoot = QFileInfo::exists(game + "/prefs/portable.txt") ? game : dataRoot;
+    QMap<QString, QString> installedMods;
+    QSet<QString> vanilla;
+    for (const auto &directory : {game + "/data/vanilla", modRoot + "/mods", game + "/mods",
+                                  QFileInfo(common).absolutePath() + "/workshop/content/975370"}) {
+        QDirIterator files(directory, {"info.txt"}, QDir::Files, QDirIterator::Subdirectories);
+        while (files.hasNext()) {
+            QFile info(files.next());
+            if (!info.open(QIODevice::ReadOnly))
+                continue;
+            const auto text = QString::fromUtf8(info.read(256 * 1024));
+            const auto id = QRegularExpression(R"(\[ID:([^\]\r\n]+)\])").match(text).captured(1);
+            const auto name = QRegularExpression(R"(\[NAME:([^\]\r\n]+)\])").match(text).captured(1);
+            if (id.isEmpty())
+                continue;
+            if (directory.endsWith("/data/vanilla"))
+                vanilla.insert(id);
+            else if (!installedMods.contains(id))
+                installedMods.insert(id, name.isEmpty() ? id : name);
+        }
+    }
+    for (auto it = installedMods.cbegin(); it != installedMods.cend(); ++it) {
+        if (vanilla.contains(it.key()))
+            continue;
+        auto *item = new QListWidgetItem(it.value(), mods);
+        item->setData(Qt::UserRole, it.key());
+        item->setToolTip(it.key());
+        item->setCheckState(Qt::Unchecked);
+    }
+    mods->setDragDropMode(QAbstractItemView::InternalMove);
+    const auto dfhackPresets = [&] {
+        QFile file(game + "/dfhack-config/mod-manager.json");
+        return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).array() : QJsonArray{};
+    };
+    const auto presetMods = [](const QJsonValue &preset) {
+        QStringList ids;
+        for (const auto &entry : preset.toObject().value("modlist").toArray())
+            ids.append(entry.toObject().value("id").toString());
+        return ids;
+    };
+    if (settings.contains("mods")) {
+        setMods(settings.value("mods").toStringList());
+    } else {
+        for (const auto &preset : dfhackPresets()) {
+            if (preset.toObject().value("default").toBool()) {
+                setMods(presetMods(preset));
+                break;
+            }
+        }
+    }
+    QObject::connect(mods, &QListWidget::itemChanged, &window, [&] { settings.setValue("mods", selectedMods()); });
+    QObject::connect(mods->model(), &QAbstractItemModel::rowsMoved, &window, [&] { settings.setValue("mods", selectedMods()); });
+
+    auto *presetsMenu = window.menuBar()->addMenu("&Presets");
+    QObject::connect(presetsMenu, &QMenu::aboutToShow, &window, [&] {
+        presetsMenu->clear();
+        auto *savePreset = presetsMenu->addAction("Save Mod Preset…");
+        QObject::connect(savePreset, &QAction::triggered, &window, [&] {
+            bool accepted;
+            const auto name = QInputDialog::getText(&window, "Save Mod Preset", "Preset name",
+                                                    QLineEdit::Normal, {}, &accepted).trimmed();
+            if (accepted && !name.isEmpty()) {
+                auto presets = settings.value("presets").toMap();
+                presets.insert(name, selectedMods());
+                settings.setValue("presets", presets);
+            }
+        });
+        const auto presets = settings.value("presets").toMap();
+        if (!presets.isEmpty())
+            presetsMenu->addSeparator();
+        for (auto it = presets.cbegin(); it != presets.cend(); ++it) {
+            auto *action = presetsMenu->addAction(it.key());
+            QObject::connect(action, &QAction::triggered, &window, [&, ids = it.value().toStringList()] { setMods(ids); });
+        }
+        const auto imported = dfhackPresets();
+        if (!imported.isEmpty())
+            presetsMenu->addSeparator();
+        for (const auto &preset : imported) {
+            const auto ids = presetMods(preset);
+            auto *action = presetsMenu->addAction(preset.toObject().value("name").toString() + " (DFHack)");
+            QObject::connect(action, &QAction::triggered, &window, [&, ids] { setMods(ids); });
+        }
+    });
+
 
     auto *log = new QPlainTextEdit;
     log->setReadOnly(true);
@@ -160,7 +315,10 @@ int main(int argc, char **argv)
     auto *open = new QPushButton("Open Run Logs");
     auto *launch = new QPushButton("Play with DFHack");
     auto *load = new QPushButton("Load Selected Save");
+    auto *kill = new QPushButton("Force Quit DF");
+    kill->setToolTip("Immediately stop the game launched here. Unsaved progress will be lost.");
     buttons->addWidget(open);
+    buttons->addWidget(kill);
     buttons->addStretch();
     buttons->addWidget(launch);
     buttons->addWidget(load);
@@ -175,10 +333,12 @@ int main(int argc, char **argv)
     QString runPath;
     QHash<QString, qint64> offsets;
     bool running = false;
+    bool killRequested = false;
     const auto updateButtons = [&] {
         launch->setEnabled(!running);
         load->setEnabled(!running && !saveName(saves->currentItem()).isEmpty());
         open->setEnabled(!runPath.isEmpty());
+        kill->setEnabled(running && !killRequested);
     };
     const auto pollLog = [&] {
         if (!running)
@@ -186,7 +346,7 @@ int main(int argc, char **argv)
         const QDir run(runPath);
         const bool finished = QFileInfo::exists(run.filePath("launcher-exit.txt"));
         for (const auto &name : {"host.log", "run.txt", "process-stdout.txt",
-                                 "process-stderr.txt", "game.txt", "save-load.txt", "launcher-exit.txt"}) {
+                                 "process-stderr.txt", "game.txt", "save-load.txt", "mods-load.txt", "launcher-exit.txt"}) {
             QFile file(run.filePath(name));
             if (!file.open(QIODevice::ReadOnly) || !file.seek(offsets.value(name)))
                 continue;
@@ -237,6 +397,15 @@ int main(int argc, char **argv)
             log->appendPlainText("Could not create the run directory: " + run.errorString());
             return;
         }
+        if (save.isEmpty()) {
+            QSaveFile profile(run.filePath("mods.json"));
+            const auto data = QJsonDocument(QJsonArray::fromStringList(selectedMods())).toJson();
+            if (!profile.open(QIODevice::WriteOnly) || profile.write(data) != data.size() || !profile.commit()) {
+                log->appendPlainText("Could not write the mod selection.");
+                return;
+            }
+        }
+        killRequested = false;
         run.setAutoRemove(false);
         runPath = run.path();
         log->appendPlainText("Starting " + executable);
@@ -261,6 +430,16 @@ int main(int argc, char **argv)
         if (!save.isEmpty())
             startGame(save);
     };
+    QObject::connect(kill, &QPushButton::clicked, &window, [&] {
+        QFile request(QDir(runPath).filePath("kill-request"));
+        if (!request.open(QIODevice::WriteOnly)) {
+            log->appendPlainText("Could not request a force quit.");
+            return;
+        }
+        request.close();
+        killRequested = true;
+        updateButtons();
+    });
     QObject::connect(launch, &QPushButton::clicked, &window, [&] { startGame({}); });
     QObject::connect(saves, &QTreeWidget::currentItemChanged, &window, updateButtons);
     QObject::connect(load, &QPushButton::clicked, &window, [&] { loadItem(saves->currentItem()); });
@@ -347,7 +526,12 @@ int main(int argc, char **argv)
     updateButtons();
     if (check)
         return 0;
-    window.resize(900, 620);
+    window.resize(1000, 620);
+    window.restoreGeometry(settings.value("geometry").toByteArray());
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &window, [&] {
+        settings.setValue("geometry", window.saveGeometry());
+        settings.setValue("splitter", split->saveState());
+    });
     window.show();
     return app.exec();
 }
