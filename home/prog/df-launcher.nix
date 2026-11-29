@@ -74,6 +74,8 @@ in
 
   xdg.desktopEntries.df-launcher = {
     name = "Ultra Lazy Noob Launcher";
+    genericName = "Dwarf Fortress Launcher";
+    settings.Keywords = "Dwarf Fortress;DFHack;df-launcher;";
     exec = "${launcher}/bin/df-launcher";
     icon = "steam_icon_975370";
     categories = [ "Game" ];
