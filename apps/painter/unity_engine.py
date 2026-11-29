@@ -24,7 +24,7 @@ from unityipc import Server
 
 FLAGS = ('layoutSupport', 'isVideo', 'isEdit', 'editSampling', 'editPatches', 'supportsPatches',
          'supportsLoras', 'encoderControls', 'referenceImages', 'optionalEditImage',
-         'fixedSampling', 'nativeScheduler')
+         'fixedSampling', 'nativeScheduler', 'turboLora')
 HEIGHT_KEYS = {'positive': 'prompt.posH', 'negative': 'prompt.negH', 'system_prompt': 'unity.systemH'}
 from parameter_compare import BASE, snapshot
 
@@ -56,6 +56,8 @@ def submission(g, ctl):
         p.pop('moss_layout', None)
     if getattr(ctl, 'layoutSupport', False):
         p.update({key: g[key] for key in ('slg_single_layers', 'slg_start_percent', 'slg_end_percent')})
+    if getattr(ctl, 'turboLora', '') and not ctl.isEdit and not ctl.isVideo:
+        p['moss_turbo_strength'] = g['moss_turbo_strength']
     if ctl.isEdit:
         p['edit'] = True
     elif ctl.isVideo and not g['still']:
@@ -515,7 +517,7 @@ class Engine:
         self.independent_wildcards = p.get('wildcard_independent') is True
         g = self.settings
         g['moss_layout'] = p.get('moss_layout') or {}
-        for key in ('slg_single_layers', 'slg_start_percent', 'slg_end_percent'):
+        for key in ('slg_single_layers', 'slg_start_percent', 'slg_end_percent', 'moss_turbo_strength'):
             g[key] = p.get(key, BASE[key])
         g.update(reference_fit="normal", reference_positive=True, reference_negative=True)
         g.update({key: value for key, value in p.items() if key in BASE})

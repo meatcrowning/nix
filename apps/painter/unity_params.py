@@ -318,6 +318,8 @@ class ParameterForm(object):
         self.controls['slg_single_layers'].set_tooltip_text('Negative-pass block indices, comma-separated; empty disables skipping. MOSS has no double-stream blocks.')
         self.number('slg_start_percent', 'SLG start fraction', 0, 1, .001, 3)
         self.number('slg_end_percent', 'SLG end fraction', 0, 1, .001, 3)
+        self.number('moss_turbo_strength', 'Turbo LoRA strength', 0, 2, .05, 2)
+        self.controls['moss_turbo_strength'].set_tooltip_text('This model\'s 8-step distillation LoRA. 0 removes it; then sample like the full model (about 50 steps, CFG 3, SLG 22).')
         self.check('still', 'Generate a still frame')
         self.number('duration', 'Seconds', .1, 120, .5, 1)
         self.number('fps', 'Frames per second', 1, 120, 1)
@@ -641,6 +643,7 @@ class ParameterForm(object):
         self.ppm.set_visible(bool(flags.get('layoutSupport')))
         for key in ('slg_single_layers', 'slg_start_percent', 'slg_end_percent'):
             self.visible(key, flags.get('layoutSupport', False))
+        self.visible('moss_turbo_strength', bool(flags.get('turboLora')))
         edit, video = flags.get('isEdit', False), flags.get('isVideo', False)
         still = self.controls['still'].get_active()
         sampling = not edit or flags.get('editSampling', False)

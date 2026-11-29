@@ -1003,6 +1003,8 @@ class Painter(QObject):
                                notify=modelChanged)
     layoutSupport = Property(bool, lambda self: self._selected_family().get("id") == "moss_image", notify=modelChanged)
     familyLabel = Property(str, lambda self: self._fam_label, notify=modelChanged)
+    # The automatic distillation LoRA of the selected model (Kromoss OPD), or "".
+    turboLora = Property(str, lambda self: self._turbo_file(), notify=modelChanged)
     # The selected model's own name. The model panel collapses now, and collapsed
     # its header badge is the only thing left saying what will be generated with.
     selectedName = Property(str, lambda self: getattr(
@@ -1706,6 +1708,12 @@ class Painter(QObject):
         if mode_id:
             self.setMode(mode_id)
 
+    def _turbo_file(self):
+        entry = self.models.entry_at(self._selected)
+        if entry is None or self.reg is None:
+            return ""
+        return self.reg.turbo_for(entry).get("file", "")
+
     @Slot(result="QVariant")
     def modelDefaults(self):
         entry = self.models.entry_at(self._selected)
@@ -1713,6 +1721,9 @@ class Painter(QObject):
             return {}
         fam = self.reg.family_of(entry) or {}
         d = dict(self.reg.defaults_for(entry))
+        turbo = self.reg.turbo_for(entry)
+        if turbo:
+            d.setdefault("moss_turbo_strength", float(turbo.get("strength", 1.0)))
         d["toggles"] = dict(fam.get("toggles") or {})
         d["model_sampling"] = dict(fam.get("model_sampling") or {})
         res = fam.get("resolution") or {}

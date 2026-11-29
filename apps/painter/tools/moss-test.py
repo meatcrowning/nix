@@ -321,7 +321,7 @@ def main():
             path.write_bytes((root / "diffusion_models/moss-base-int8.safetensors").read_bytes())
         reg.scan(use_cache=False)
         entry = reg.find(opd.name)
-        assert reg.label_for(entry) == "Kromoss" and reg.label_for(reg.find(plain.name)) == "Kromoss"
+        assert reg.label_for(entry) == "Kromoss OPD" and reg.label_for(reg.find(plain.name)) == "Kromoss"
         assert reg.label_for(reg.find("moss-base-int8.safetensors")) == "MOSS-Image"
         d = reg.defaults_for(entry)
         assert (d["steps"], d["cfg"], d["scheduler"], d["slg_single_layers"]) == (8, 1.0, "simple", "")

@@ -5490,6 +5490,7 @@ def test_moss(win, ctl, tmp):
     from PySide6.QtCore import QMetaObject, Qt, Q_ARG
     import importlib.util
     import unity_engine as E
+    import graph as G
     from PySide6.QtCore import QPointF
     spec = importlib.util.spec_from_file_location("moss_checks", Path(__file__).with_name("moss-test.py"))
     checks = importlib.util.module_from_spec(spec)
@@ -5498,11 +5499,42 @@ def test_moss(win, ctl, tmp):
     ctl.setMode("")
     ctl.rescan()
     spin(150)
+    # Kromoss OPD: its automatic turbo LoRA can be switched off from the form,
+    # which also switches to the full-model recipe; other MOSS files hide it.
+    root = Path(os.environ["PAINTER_MODELS"])
+    turbo = ctl.reg.families["moss_image"]["turbo"]
+    opd = root / "diffusion_models" / turbo["models"][0]
+    opd.write_bytes((root / "diffusion_models/moss-base-int8.safetensors").read_bytes())
+    checks.fixture(root / "loras" / turbo["file"], {
+        "diffusion_model.layers.0.proj.q.lora_down.weight": [1, 3072],
+        "diffusion_model.layers.0.proj.q.lora_up.weight": [3072, 1]})
+    ctl.rescan()
+    spin(150)
+    ctl.selectModelByName(opd.name)
+    spin(150)
+    g = prop(APP, "gen")
+    toggle = next(it for it in walk(win.contentItem()) if it.objectName() == "turboLora")
+    check("Kromoss OPD seeds its turbo recipe", ctl.turboLora == turbo["file"] and toggle.isVisible()
+          and (g["steps"], g["cfg"], g["scheduler"], g["slg_single_layers"], g["moss_turbo_strength"]) == (8, 1, "simple", "", 1))
+    check("Kromoss OPD turbo reaches GTK submission", E.submission(g, ctl)["moss_turbo_strength"] == 1)
+    QMetaObject.invokeMethod(toggle, "toggled", Qt.DirectConnection, Q_ARG(bool, False))
+    g = prop(APP, "gen")
+    check("turbo LoRA can be removed", g["moss_turbo_strength"] == 0
+          and (g["steps"], g["cfg"], g["scheduler"], g["slg_single_layers"]) == (50, 3, "sgm_uniform", "22"))
+    built = ctl.reg.build(ctl.reg.find(opd.name), dict(g, positive="a cat", seed=1))
+    check("removed turbo LoRA leaves the graph", not G.Graph(built["prompt"]).has("moss_turbo"))
+    QMetaObject.invokeMethod(toggle, "toggled", Qt.DirectConnection, Q_ARG(bool, True))
+    check("turbo LoRA can be restored", prop(APP, "gen")["moss_turbo_strength"] == 1 and prop(APP, "gen")["steps"] == 8)
+    opd.unlink()
+    (root / "loras" / turbo["file"]).unlink()
+    ctl.rescan()
+    spin(150)
     for model in ("moss-base-int8.safetensors", "moss-sft-int8.safetensors"):
         ctl.selectModelByName(model)
         spin(150)
         g = prop(APP, "gen")
-        ppm = next(item for item in walk(win.contentItem()) if item.property("label") == "PPM")
+        check(model + " hides the turbo LoRA", ctl.turboLora == "")
+        ppm =next(item for item in walk(win.contentItem()) if item.property("label") == "PPM")
         check(model + " SLG defaults", (g['slg_single_layers'], g['slg_start_percent'], g['slg_end_percent']) == ('22', 0, 1))
         by_name = lambda name: next(it for it in walk(win.contentItem()) if it.objectName() == name)
         slg_layers = by_name('slgLayers')

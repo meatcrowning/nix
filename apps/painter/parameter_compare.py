@@ -2,7 +2,7 @@
 import copy
 from dimensions import controls_for_size
 
-BASE = dict(slg_single_layers='22', slg_start_percent=0.0, slg_end_percent=1.0,
+BASE = dict(slg_single_layers='22', slg_start_percent=0.0, slg_end_percent=1.0, moss_turbo_strength=1.0,
             moss_layout={}, positive='', negative='', aspectW=1, aspectH=1, width=1024, height=1024, steps=20, cfg=7.0,
             denoise=1.0, sampler_name='euler', scheduler='normal', seed=-1,
             randomSeed=True, reuseSeed=False, count=1, batch_size=1,
@@ -59,6 +59,7 @@ def snapshot(params, ctl):
                            ('editSharedImageSize', 'shared_image_size')]:
         flags[target] = bool((family.get('edit') or {}).get(source))
     flags['editMultipleImages'] = (family.get('edit') or {}).get('max_images') != 1
+    flags['turboLora'] = ctl.reg.turbo_for(entry).get('file', '') if entry and ctl.reg else ''
     models = [{k: v for k, v in row.items() if k != 'entry'} for row in ctl.models._rows]
     if index < 0:
         models.append(dict(name=name or 'Unrecorded model', known=False, problem='Model unavailable',

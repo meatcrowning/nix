@@ -16,6 +16,7 @@ Item {
         next[key] = value
         gen = next
     }
+    function setMany(patch) { gen = Object.assign({}, gen, patch) }
     function setMs(key, value) {
         var next = Object.assign({}, gen.ms)
         next[key] = value

@@ -216,8 +216,9 @@ so layout, references and heatmaps apply; `model_labels` only renames its
 selector row. Its OPD-priming checkpoints are distillation-primed: the family's
 `turbo` block attaches their pinned 8-step LoRA by exact filename as
 `moss_turbo` (like the SFT `destripe` correction, outside the shared LoRA stack;
-`moss_turbo_strength` 0 disables it), and the `opd-priming` variant defaults to
-8 steps, CFG 1, simple. Install with `tools/install-moss-destripe.py --turbo`.
+`moss_turbo_strength` 0 removes it), and the `opd-priming` variant defaults to
+8 steps, CFG 1, simple. Its Sampling toggle (`App.turboLora`, GTK strength row)
+switches strength and the matching recipe together through `setMany`. Install with `tools/install-moss-destripe.py --turbo`.
 
 MOSS references use `PainterMossReference` chains (no fixed slot count) and
 `PainterMossReferenceEncode` in the existing live backend module. One Reference

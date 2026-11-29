@@ -123,7 +123,7 @@ Item {
     // Live generation settings, seeded from the selected model's family.
     property var gen: ({
         positive: "", negative: "", moss_layout: ({}),
-        slg_single_layers: "22", slg_start_percent: 0.0, slg_end_percent: 1.0,
+        slg_single_layers: "22", slg_start_percent: 0.0, slg_end_percent: 1.0, moss_turbo_strength: 1.0,
         system_prompt: "", krea_sampling: "native", krea_shift: 1.15,
         reference_fit: "normal", reference_positive: true, reference_negative: true, reference_megapixels: 0.25, reference_phase: "early", reference_start: 0, reference_end: 1/3, useReferences: false,
         steps: 20, cfg: 1.0, denoise: 1.0,
@@ -214,6 +214,11 @@ Item {
 
     // ...and the same for the nested ModelSampling block, which needs both
     // levels copied or the inner object is shared with the old one.
+    // One replacement for a coupled change (e.g. a recipe switch).
+    function setMany(patch) {
+        gen = Object.assign(clone(gen), patch)
+    }
+
     function setMs(key, value) {
         var g = clone(gen)
         g.ms = clone(gen.ms)
@@ -364,6 +369,7 @@ Item {
         g.moss_layout = ({})
         g.slg_single_layers = d.slg_single_layers !== undefined ? d.slg_single_layers : "22"
         g.slg_start_percent = 0; g.slg_end_percent = 1
+        g.moss_turbo_strength = d.moss_turbo_strength !== undefined ? d.moss_turbo_strength : 1.0
         g.system_prompt = d.system_prompt !== undefined ? d.system_prompt : ""
         g.krea_sampling = d.krea_sampling || "native"
         g.krea_shift = d.krea_shift !== undefined ? d.krea_shift : 1.15
@@ -496,6 +502,7 @@ Item {
             imageParams.slg_start_percent = g.slg_start_percent
             imageParams.slg_end_percent = g.slg_end_percent
         }
+        if (App.turboLora) imageParams.moss_turbo_strength = g.moss_turbo_strength
         if (App.encoderControls) {
             imageParams.system_prompt = g.system_prompt
             imageParams.krea_sampling = g.krea_sampling
@@ -1382,6 +1389,7 @@ Item {
         g.slg_single_layers = p.slg_single_layers !== undefined ? p.slg_single_layers : "22"
         g.slg_start_percent = p.slg_start_percent !== undefined ? p.slg_start_percent : 0
         g.slg_end_percent = p.slg_end_percent !== undefined ? p.slg_end_percent : 1
+        g.moss_turbo_strength = p.moss_turbo_strength !== undefined ? p.moss_turbo_strength : 1.0
         if (p.steps !== undefined) g.steps = p.steps
         if (p.cfg !== undefined) g.cfg = p.cfg
         if (p.denoise !== undefined) g.denoise = p.denoise

@@ -37,6 +37,7 @@ Item {
 
     function set(key, value) { if (app) app.set(key, value) }
     function setMs(key, value) { if (app) app.setMs(key, value) }
+    function setMany(patch) { if (app) app.setMany(patch) }
     function recomputeDims() { if (app) app.recomputeDims() }
     function releaseFocus() { if (app) app.releaseFocus() }
     function importImage() { if (app) app.importImage() }

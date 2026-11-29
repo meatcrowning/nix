@@ -41,7 +41,7 @@ class SnapshotApp(QObject):
                 'tagCompletion', 'editSampling', 'editPatches', 'editSharedImageSize',
                 'editMultipleImages', 'separatePairing'):
         locals()[key] = frozen(key, bool)
-    for key in ('selectedName', 'mode', 'nativeScheduler', 'familyLabel', 'inputImage',
+    for key in ('selectedName', 'mode', 'nativeScheduler', 'turboLora', 'familyLabel', 'inputImage',
                 'lastImage', 'inputImageUrl', 'lastImageUrl', 'encoderName', 'vaeName'):
         locals()[key] = frozen(key, str)
     for key in ('samplers', 'schedulers', 'curves', 'outsideWindows', 'wildcardNames',

@@ -98,6 +98,29 @@ Panel {
         }
     }
 
+    // Kromoss OPD's distillation LoRA rides on the model, outside the LoRA
+    // stack. Switching it also switches between its two published recipes.
+    Toggle {
+        objectName: "turboLora"
+        visible: App.turboLora !== ""
+        label: "Turbo LoRA (8 steps, CFG 1)"
+        checked: root.gen.moss_turbo_strength > 0
+        onToggled: function (v) {
+            root.setMany({ moss_turbo_strength: v ? 1.0 : 0, steps: v ? 8 : 50, cfg: v ? 1.0 : 3.0,
+                           scheduler: v ? "simple" : "sgm_uniform", slg_single_layers: v ? "" : "22" })
+        }
+    }
+    Field {
+        label: "Turbo strength"
+        visible: App.turboLora !== "" && root.gen.moss_turbo_strength > 0
+        hint: "The distillation LoRA's model strength. 0 removes it."
+        Spin {
+            objectName: "turboStrength"
+            value: root.gen.moss_turbo_strength; from: 0; to: 2; step: 0.05; decimals: 2
+            onEdited: function(v) { root.set("moss_turbo_strength", v) }
+        }
+    }
+
 
     Field {
         label: (App.isVideo || App.isEdit) ? "Count" : "Batch"
