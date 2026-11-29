@@ -14,6 +14,10 @@ let
     });
   };
   millennium = inputs.millennium.packages.${pkgs.stdenv.hostPlatform.system}.millennium;
+  # Blades sounds and the readable class-name shim (steam-millennium/).
+  bladesFixups = pkgs.writeShellScript "steam-blades-fixups" ''
+    ${builtins.readFile ./steam-millennium/fixups.sh}
+  '';
   # Mirrors Millennium's packages/nix/steam.nix: Steam's bootstrap loads the
   # hook through libXtst.so.6 shims refreshed on every launch.
   withMillennium = base.override (prev: {
@@ -23,12 +27,18 @@ let
     extraEnv = (prev.extraEnv or { }) // {
       MILLENNIUM_RUNTIME_PATH = "${millennium}/lib/libmillennium_x86.so";
       MILLENNIUM_RUNTIME_PATH_X64 = "${millennium}/lib/libmillennium_x64.so";
+    } // lib.optionalAttrs (config.time.timeZone != null) {
+      # Under Millennium's pressure-vessel wrapper the container's
+      # /etc/localtime loses the zone name; CEF then reports "Etc/Unknown"
+      # and Settings > Interface crashes in Intl.DateTimeFormat.
+      TZ = config.time.timeZone;
     };
     extraProfile = ''
       ln -sf ${millennium}/lib/libmillennium_bootstrap_x86.so "$HOME/.local/share/Steam/ubuntu12_32/libXtst.so.6"
       ln -sf ${millennium}/lib/libmillennium_bootstrap_hhx64.so "$HOME/.local/share/Steam/ubuntu12_64/libXtst.so.6"
       mkdir -p "$HOME/.local/share/Steam/steamrt64"
       ln -sf ${millennium}/lib/libmillennium_bootstrap_x64.so "$HOME/.local/share/Steam/steamrt64/libXtst.so.6"
+      ${bladesFixups} ${pkgs.jq}/bin/jq ${./steam-millennium/readable-classes.js} || true
     '' + (prev.extraProfile or "");
   });
 in
