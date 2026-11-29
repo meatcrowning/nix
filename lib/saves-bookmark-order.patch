@@ -1,0 +1,31 @@
+--- a/src/archive.rs
++++ b/src/archive.rs
+@@ -922,8 +922,9 @@
+     posts.extend(social(&data, &records, "instagram"));
+     posts.extend(youtube(&data, &records)?);
+     posts.extend(soundcloud(&data, &records, &ranks));
+-    // Posts saved in the app are dated by when they were saved: the copy's record time.
+-    if data.file_name().is_some_and(|n| n == "kept") {
++    // Sites without save dates use the record's import time. Otherwise every
++    // dated Twitter bookmark sorts ahead of even freshly imported Instagram saves.
++    if !data.file_name().is_some_and(|n| n == "following") {
+         for p in posts.iter_mut().filter(|p| p.saved.is_none()) {
+             p.saved = p.extra["record"]
+                 .as_str()
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -158,0 +159,14 @@
++    #[test]
++    fn newly_imported_instagram_bookmark_precedes_older_twitter_bookmark() {
++        let f = Fixture::new();
++        f.write("twitter/_posts/twitter-5.json", r#"{"tweet_id":5,"author":{"name":"cam"},
++            "date_bookmarked":"2020-02-01 12:00:00"}"#);
++        f.write("instagram/_posts/instagram-7.json", r#"{"post_id":"7","username":"cami"}"#);
++        f.call(json!({"action":"index"}));
++        let items = f.call(json!({"action":"query"}));
++        assert_eq!(items["items"][0]["uid"], "instagram:7");
++        let imported = items["items"][0]["saved_at"].as_f64().unwrap();
++        f.call(json!({"action":"index"}));
++        assert_eq!(f.call(json!({"action":"query"}))["items"][0]["saved_at"], imported);
++    }
++

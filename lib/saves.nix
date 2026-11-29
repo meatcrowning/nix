@@ -12,7 +12,7 @@ stdenv.mkDerivation {
   pname = if classic then "saves-classic" else "saves";
   version = "0-${src.shortRev or "dirty"}";
   inherit src;
-  patches = [ ./saves-instagram.patch ] ++ lib.optional classic ./saves-classic-popup.patch;
+  patches = [ ./saves-instagram.patch ./saves-bookmark-order.patch ] ++ lib.optional classic ./saves-classic-popup.patch;
   cargoDeps = importCargoLock { lockFile = "${src}/Cargo.lock"; };
   nativeBuildInputs = [ cmake cargo rustc cargoSetupHook wrapQtAppsHook ];
   buildInputs = [ qt6.qtbase qt6.qtmultimedia qt6.qtsvg libglvnd vulkan-headers ];
@@ -47,8 +47,9 @@ target_link_libraries(saves-popup-test PRIVATE ''${SAVES_TEST_LIBS})
 EOF
     cmake ..
   '';
-  doCheck = classic && !cross;
-  checkPhase = lib.optionalString (classic && !cross) ''
+  nativeCheckInputs = [ ffmpeg ];
+  doCheck = !cross;
+  checkPhase = lib.optionalString (!cross) ''
     runHook preCheck
     export QT_QPA_PLATFORM=offscreen
     export PULSE_SERVER=unix:/nonexistent-saves-test-pulse PIPEWIRE_REMOTE=nonexistent-saves-test-pipewire
@@ -69,7 +70,11 @@ import json, os, sys
 with open(os.environ["SAVES_TEST_ROOT"] + "/copied.json", "w") as f:
     json.dump(sys.argv[1:], f)
 EOF
-    DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent-saves-test-bus ./saves-popup-test
+    cp ${./saves-instagram.py} "$testRoot/saves-instagram.py"
+    cp ${./saves-instagram-test.py} "$testRoot/saves-instagram-test.py"
+    ${python3}/bin/python3 -B "$testRoot/saves-instagram-test.py"
+    cargo test --offline --lib
+    ${lib.optionalString classic "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent-saves-test-bus ./saves-popup-test"}
     runHook postCheck
   '';
   env = lib.optionalAttrs cross { CARGO_BUILD_TARGET = rustTarget; };
