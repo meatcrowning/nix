@@ -12,7 +12,9 @@ stdenv.mkDerivation {
   pname = if classic then "saves-classic" else "saves";
   version = "0-${src.shortRev or "dirty"}";
   inherit src;
-  patches = [ ./saves-instagram.patch ./saves-bookmark-order.patch ] ++ lib.optional classic ./saves-classic-popup.patch;
+  patches = [ ./saves-instagram.patch ./saves-bookmark-order.patch ] ++ lib.optionals classic [
+    ./saves-classic-popup.patch ./saves-classic-previews.patch
+  ];
   cargoDeps = importCargoLock { lockFile = "${src}/Cargo.lock"; };
   nativeBuildInputs = [ cmake cargo rustc cargoSetupHook wrapQtAppsHook ];
   buildInputs = [ qt6.qtbase qt6.qtmultimedia qt6.qtsvg libglvnd vulkan-headers ];
@@ -52,6 +54,7 @@ EOF
   checkPhase = lib.optionalString (!cross) ''
     runHook preCheck
     export QT_QPA_PLATFORM=offscreen
+    export QT_PLUGIN_PATH=${qt6.qtmultimedia}/${qt6.qtbase.qtPluginPrefix}
     export PULSE_SERVER=unix:/nonexistent-saves-test-pulse PIPEWIRE_REMOTE=nonexistent-saves-test-pipewire
     unset DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
     source ${../tools/lib/session-guard.sh}
@@ -74,6 +77,10 @@ EOF
     cp ${./saves-instagram-test.py} "$testRoot/saves-instagram-test.py"
     ${python3}/bin/python3 -B "$testRoot/saves-instagram-test.py"
     cargo test --offline --lib
+    ${lib.optionalString classic ''
+      ffmpeg -nostdin -loglevel error -f lavfi -i testsrc2=size=80x60:rate=10 \
+        -t 1 -an -c:v mpeg4 "$testRoot/data/preview.mp4"
+    ''}
     ${lib.optionalString classic "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent-saves-test-bus ./saves-popup-test"}
     runHook postCheck
   '';

@@ -1,0 +1,6 @@
+--- a/native/main.cpp
++++ b/native/main.cpp
+@@ -1571,3 +1571,2 @@
+             for (const auto &t : tiles) {
+-                if (previews.size() >= 4) break;
+                 const auto uid = member(t.post, "uid");

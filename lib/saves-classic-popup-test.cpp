@@ -6,6 +6,7 @@ struct SavesClassicPopupHarness {
     static void events() {
         for (int i = 0; i < 50; ++i) {
             QCoreApplication::processEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
             QThread::msleep(10);
         }
     }
@@ -70,6 +71,28 @@ struct SavesClassicPopupHarness {
         g.closeViewer();
         events();
         g.close();
+        GalleryView view(root);
+        view.resize(1600, 1200);
+        view.show();
+        events();
+        QJsonArray clips;
+        for (int i = 0; i < 6; ++i)
+            clips.append(QJsonObject{{"uid", QString("preview:%1").arg(i)},
+                                     {"media", QJsonArray{"preview.mp4"}}, {"preview", "preview.mp4"},
+                                     {"thumb", "test.png"}, {"thumb_w", 80}, {"thumb_h", 60}});
+        view.append(clips);
+        view.setAnimating(true);
+        events();
+        auto players = view.findChildren<QMediaPlayer *>();
+        check(players.size() == 6, "every visible clip must autoplay, including clips after the fourth");
+        for (auto player : players) {
+            check(!player->audioOutput(), "gallery previews must remain silent");
+            check(player->videoSink() && player->videoSink()->videoFrame().isValid(), "preview must decode frames");
+        }
+        view.setAnimating(false);
+        events();
+        check(view.findChildren<QMediaPlayer *>().isEmpty(), "disabling motion must release previews");
+        view.close();
     }
 };
 int main(int argc, char **argv) {
