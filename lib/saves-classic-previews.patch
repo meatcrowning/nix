@@ -1,6 +1,319 @@
 --- a/native/main.cpp
 +++ b/native/main.cpp
-@@ -1571,3 +1571,2 @@
-             for (const auto &t : tiles) {
+@@ -9,0 +10 @@
++#include <QPropertyAnimation>
+@@ -175 +176 @@
+-    static const QRegularExpression url("https?://[^\\s<>\"]+");
++    static const QRegularExpression url("https?://[^\\s<>\"]+|(?<![\\w@])@[A-Za-z0-9_](?:[A-Za-z0-9_.]*[A-Za-z0-9_])?");
+@@ -181 +182,3 @@
+-        out += QString("<a href=\"%1\">%2</a>").arg(match.captured().toHtmlEscaped(), match.captured().toHtmlEscaped());
++        auto token = match.captured();
++        const auto href = token.startsWith('@') ? "saves-account:/" + token.mid(1) : token;
++        out += QString("<a href=\"%1\">%2</a>").arg(href.toHtmlEscaped(), token.toHtmlEscaped());
+@@ -665,0 +669 @@
++    friend struct SavesClassicPopupHarness;
+@@ -733,0 +738 @@
++        refreshPreviewVolumes();
+@@ -737,0 +743 @@
++        refreshPreviewVolumes();
+@@ -1010 +1016 @@
+-    struct Preview { QMediaPlayer *player; QVideoSink *sink; QImage frame; };
++    struct Preview { QMediaPlayer *player; QVideoSink *sink; QImage frame; int index = 0; };
+@@ -1039 +1045 @@
+-    double hoverGain = 0.5;
++    double hoverGain = 1.0;
+@@ -1548 +1553,0 @@
+-        if (member(t.post, "preview").isEmpty()) return false;
+@@ -1550,3 +1555,2 @@
+-        for (int i = 0; i < media.size(); ++i)
+-            if (video(media.at(i).toString())) return i == t.frame;
+-        return false;
++        return t.frame >= 0 && t.frame < media.size() && video(media.at(t.frame).toString()) &&
++            QFileInfo::exists(dirOf(t.post) + "/" + media.at(t.frame).toString());
+@@ -1565 +1569 @@
+-            if (i < 0 || i >= count() || !animating || !tiles[i].rect.intersects(visible) || !previewFrame(tiles[i]) ||
++            if (i < 0 || i >= count() || !animating || !tiles[i].rect.intersects(visible) || !previewFrame(tiles[i]) || previews[uid].index != tiles[i].frame ||
+@@ -1571 +1575 @@
 -                if (previews.size() >= 4) break;
-                 const auto uid = member(t.post, "uid");
++
+@@ -1602,0 +1607,9 @@
++    void refreshPreviewVolumes()
++    {
++        for (auto it = previews.begin(); it != previews.end(); ++it) {
++            const int i = byUid.value(it.key(), -1);
++            if (auto output = it->player->audioOutput())
++                output->setVolume(hoverAllowed && i == hovered && hoverVolume ? hoverVolume(1.0) : 0.0);
++        }
++    }
++
+@@ -1604,0 +1618,2 @@
++        refreshPreviewVolumes();
++        if (animating) { stopHover(); return; }
+@@ -1628 +1643 @@
+-        hoverGain = 0.5;
++        hoverGain = 1.0;
+@@ -1665,0 +1681,6 @@
++            const auto normalized = member(result, "normalized");
++            if (!normalized.isEmpty()) {
++                hoverStart = hoverPlayer->position();
++                hoverPlayer->setSource(QUrl::fromLocalFile(normalized));
++                hoverPlayer->play();
++            }
+@@ -1669 +1690 @@
+-            return request(directory, {{"action", "gain"}, {"path", media}, {"collection", from}});
++            return request(directory, {{"action", "gain"}, {"normalize", true}, {"path", media}, {"collection", from}});
+@@ -1697,0 +1719,9 @@
++        auto sound = new QAudioOutput(backend);
++        sound->setVolume(0);
++        backend->setAudioOutput(sound);
++        auto randomized = std::make_shared<bool>(false);
++        connect(backend, &QMediaPlayer::durationChanged, this, [backend, randomized](qint64 duration) {
++            if (*randomized || duration <= 0) return;
++            *randomized = true;
++            backend->setPosition(qint64(QRandomGenerator::global()->generateDouble() * duration));
++        });
+@@ -1699 +1729 @@
+-        previews.insert(uid, {backend, sink, {}});
++        previews.insert(uid, {backend, sink, {}, t.frame});
+@@ -1712 +1742 @@
+-        backend->setSource(QUrl::fromLocalFile(dirOf(t.post) + "/" + member(t.post, "preview")));
++        backend->setSource(QUrl::fromLocalFile(dirOf(t.post) + "/" + t.post["media"].toArray().at(t.frame).toString()));
+@@ -1713,0 +1744,24 @@
++        refreshPreviewVolumes();
++        auto watcher = new QFutureWatcher<QJsonObject>(this);
++        connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher, uid, backend] {
++            const auto result = watcher->result();
++            watcher->deleteLater();
++            if (!previews.contains(uid) || previews[uid].player != backend) return;
++            const auto normalized = member(result, "normalized");
++            if (!normalized.isEmpty()) {
++                const auto position = backend->position();
++                auto seeked = std::make_shared<bool>(false);
++                connect(backend, &QMediaPlayer::mediaStatusChanged, backend, [backend, position, seeked](auto status) {
++                    if (!*seeked && status == QMediaPlayer::LoadedMedia) {
++                        *seeked = true;
++                        backend->setPosition(position);
++                    }
++                });
++                backend->setSource(QUrl::fromLocalFile(normalized));
++                backend->play();
++            }
++        });
++        watcher->setFuture(QtConcurrent::run([directory = root, post = t.post, frame = t.frame] {
++            return request(directory, {{"action", "gain"}, {"normalize", true},
++                {"path", post["media"].toArray().at(frame)}, {"collection", post["_collection"]}});
++        }));
+@@ -2461 +2515 @@
+-            return qBound(0.0, volume->value() / 100.0 * level * 0.2511886432, 1.0);
++            return qBound(0.0, volume->value() / 100.0 * level, 1.0);
+@@ -3157 +3211 @@
+-        const bool browsing = !viewerOpen() && isVisible() && !isMinimized();
++        const bool browsing = isVisible() && !isMinimized();
+@@ -3159 +3213 @@
+-        view->setHoverAllowed(browsing && isActiveWindow());
++        view->setHoverAllowed(browsing && !viewerOpen() && isActiveWindow());
+@@ -3544,3 +3598,3 @@
+-        action(sideStar, "rating", "Star", 1, 0, 1, [this] { mark(viewed, "star"); });
+-        action(sideHide, "view-hidden", "Hide", 1, 1, 1, [this] { mark(viewed, "hide"); });
+-        action(new QPushButton, "internet-web-browser", "Open original", 2, 0, 1, [this] { openOriginal(viewed, viewedFrame); });
++        action(sideStar, "rating", "Star", 0, 0, 1, [this] { mark(viewed, "star"); });
++        action(sideHide, "view-hidden", "Hide", 0, 1, 1, [this] { mark(viewed, "hide"); });
++        action(new QPushButton, "internet-web-browser", "Open original", 1, 0, 2, [this] { openOriginal(viewed, viewedFrame); });
+@@ -3553 +3607 @@
+-        action(sideKeep, "document-save", "Save", 3, 0, 1, [this] { keepPost(viewed); });
++        action(sideKeep, "document-save", "Save", 2, 0, 1, [this] { keepPost(viewed); });
+@@ -3555 +3609 @@
+-        action(sideReveal, "folder-open", "Show in file manager", 4, 0, 2, [this] { reveal(viewed, viewedFrame); });
++        action(sideReveal, "folder-open", "Show in Dolphin", 2, 1, 1, [this] { reveal(viewed, viewedFrame); });
+@@ -3557,0 +3612,2 @@
++        sideAuthor->hide();
++        sideCopy->hide();
+@@ -3561 +3617,9 @@
+-        details->setOpenExternalLinks(true);
++        details->setOpenExternalLinks(false);
++        connect(details, &QTextBrowser::anchorClicked, this, [this](const QUrl &url) {
++            if (url.scheme() == "saves-account") visitAccount(url.path());
++            else if (url.scheme() == "https" || url.scheme() == "http") QDesktopServices::openUrl(url);
++        });
++        for (auto label : {sideName, sideHandle}) {
++            label->setCursor(Qt::PointingHandCursor);
++            label->clicked = [this] { visitAccount(member(viewed, "author")); };
++        }
+@@ -3577,0 +3642,19 @@
++    void visitAccount(QString account)
++    {
++        account.remove(QRegularExpression("^/+"));
++        if (account.isEmpty()) return;
++        auto from = viewed;
++        const auto source = member(from, "source");
++        from["author"] = account;
++        auto extra = account == member(viewed, "author") ? from["extra"].toObject() : QJsonObject();
++        from["author_name"] = account == member(viewed, "author") ? viewed["author_name"] : QJsonValue(account);
++        if (source == "instagram") extra["profile"] = "https://www.instagram.com/" + account + "/";
++        else if (source == "twitter") extra["profile"] = "https://x.com/" + account;
++        else if (source == "youtube" && account != member(viewed, "author")) extra["profile"] = "https://www.youtube.com/@" + account;
++        else if (source == "soundcloud" && account != member(viewed, "author")) extra["profile"] = "https://soundcloud.com/" + account;
++        from["extra"] = extra;
++        closeViewer();
++        search->clear();
++        setAuthor(account, from);
++    }
++
+@@ -3642,0 +3726,4 @@
++        if (!viewerOpen() && playing["uid"] == post["uid"] && playingFrame == index) {
++            startAt = 0;
++            player->setPosition(0);
++        }
+@@ -3655 +3742 @@
+-        sideCopy->setVisible(!textOnly);
++        sideCopy->hide();
+@@ -3675,2 +3762,2 @@
+-        viewPrevious->setVisible(count > 1 && index > 0);
+-        viewNext->setVisible(count > 1 && index + 1 < count);
++        viewPrevious->setVisible(count > 1);
++        viewNext->setVisible(count > 1);
+@@ -3787,2 +3874,2 @@
+-        sidePlay->setVisible(playable);
+-        viewMinimize->setVisible(viewedIsPlaying() && !music(playing));
++        sidePlay->hide();
++        viewMinimize->hide();
+@@ -3798 +3885 @@
+-        sideKeep->setText(isSaved ? "Saved" : from == "saves" ? "Bookmarked" : "Save");
++        sideKeep->setText(isSaved || from == "saves" ? "Bookmarked" : "Bookmark");
+@@ -3880,2 +3967,28 @@
+-        if (viewedFrame + step < 0 || viewedFrame + step >= count) return false;
+-        openViewer(viewed, viewedFrame + step);
++        if (count < 2) return false;
++        const auto animations = content->findChildren<QPropertyAnimation *>(QString(), Qt::FindDirectChildrenOnly);
++        for (auto animation : animations) animation->setCurrentTime(animation->duration());
++        for (auto old : stage->findChildren<QLabel *>("carouselOutgoing", Qt::FindDirectChildrenOnly)) delete old;
++        // Snapshot only the media, leaving the sidebar and controls stationary.
++        auto outgoing = new QLabel(stage);
++        outgoing->setObjectName("carouselOutgoing");
++        outgoing->setAttribute(Qt::WA_TransparentForMouseEvents);
++        outgoing->setPixmap(content->grab());
++        outgoing->setGeometry(content->geometry());
++        outgoing->show();
++        outgoing->raise();
++        for (auto button : {viewClose, viewPrevious, viewNext}) button->raise();
++        openViewer(viewed, (viewedFrame + step + count) % count);
++        const QRect target = content->geometry();
++        auto incoming = new QPropertyAnimation(content, "pos", content);
++        incoming->setDuration(320);
++        incoming->setEasingCurve(QEasingCurve::OutCubic);
++        incoming->setStartValue(target.topLeft() + QPoint(step > 0 ? target.width() : -target.width(), 0));
++        incoming->setEndValue(target.topLeft());
++        incoming->start(QAbstractAnimation::DeleteWhenStopped);
++        auto leaving = new QPropertyAnimation(outgoing, "pos", outgoing);
++        leaving->setDuration(320);
++        leaving->setEasingCurve(QEasingCurve::OutCubic);
++        leaving->setStartValue(target.topLeft());
++        leaving->setEndValue(target.topLeft() + QPoint(step > 0 ? -target.width() : target.width(), 0));
++        connect(leaving, &QPropertyAnimation::finished, outgoing, &QObject::deleteLater);
++        leaving->start(QAbstractAnimation::DeleteWhenStopped);
+@@ -4187,2 +4300,2 @@
+-        // Leave 12 dB of headroom so Qt's [0,1] output can represent quiet-file boosts.
+-        output->setVolume(qBound(0.0, volume->value() / 100.0 * gain * 0.2511886432, 1.0));
++        // Preserve normal playback level; quiet files use a boosted cached copy.
++        output->setVolume(qBound(0.0, volume->value() / 100.0 * gain, 1.0));
+@@ -4226 +4339 @@
+-        gain = 0.5;
++        gain = 1.0;
+@@ -4275 +4388 @@
+-            startAt = handoff.position;
++            startAt = 0;
+@@ -4286,0 +4400,7 @@
++            const auto normalized = member(result, "normalized");
++            if (!normalized.isEmpty()) {
++                startAt = player->position();
++                const bool active = player->isPlaying();
++                player->setSource(QUrl::fromLocalFile(normalized));
++                if (active) player->play();
++            }
+@@ -4290 +4410 @@
+-            return request(directory, {{"action", "gain"}, {"path", path}, {"collection", from}});
++            return request(directory, {{"action", "gain"}, {"normalize", true}, {"path", path}, {"collection", from}});
+--- a/src/playback.rs
++++ b/src/playback.rs
+@@ -31,11 +31,11 @@
+         .optional()
+     };
+     if let Some(gain) = cached()? {
+-        return Ok(json!({ "gain": gain }));
++        return playback_copy(&path, gain, request);
+     }
+     let _scan = SCAN.lock().expect("gain scanner lock");
+     if let Some(gain) = cached()? {
+-        return Ok(json!({ "gain": gain }));
++        return playback_copy(&path, gain, request);
+     }
+     let out = Command::new("timeout")
+         .args([
+@@ -90,5 +90,38 @@
+         "INSERT OR REPLACE INTO gain VALUES (?,?,?,?,?)",
+         params![key, m.len(), mtime, ctime, gain],
+     )?;
+-    Ok(json!({"gain": gain}))
++    playback_copy(&path, gain, request)
+ }
++
++// Qt clamps output volume at unity. Boost quiet media in a cached copy rather
++// than attenuating every other file to reserve hypothetical output headroom.
++fn playback_copy(path: &Path, gain: f64, request: &Value) -> Result<Value> {
++    if request["normalize"].as_bool() != Some(true) {
++        return Ok(json!({"gain": gain}));
++    }
++    if gain <= 1.0 { return Ok(json!({"gain": 1.0})); }
++    static COPY: Mutex<()> = Mutex::new(());
++    let _copy = COPY.lock().expect("audio copy lock");
++    use std::hash::{Hash, Hasher};
++    let mut hash = std::collections::hash_map::DefaultHasher::new();
++    let m = path.metadata()?;
++    (path, m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()).hash(&mut hash);
++    let cache = std::env::var_os("XDG_CACHE_HOME").map(std::path::PathBuf::from)
++        .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache"))
++        .join("saves-classic/audio-v1");
++    std::fs::create_dir_all(&cache)?;
++    let output = cache.join(format!("{:x}.mkv", hash.finish()));
++    if !output.is_file() {
++        let temp = output.with_extension(format!("{}.tmp.mkv", std::process::id()));
++        let result = Command::new("timeout").args(["120", "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i"])
++            .arg(path).args(["-map", "0:v?", "-map", "0:a:0?", "-c:v", "copy", "-c:a", "flac", "-af"])
++            .arg(format!("volume={},alimiter=limit=0.98:level=false", gain.min(4.0)))
++            .arg(&temp).output()?;
++        if !result.status.success() {
++            let _ = std::fs::remove_file(temp);
++            return Ok(json!({"gain": 1.0}));
++        }
++        std::fs::rename(temp, &output)?;
++    }
++    Ok(json!({"gain": 1.0, "normalized": output}))
++}
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -436,5 +436,23 @@
+         assert!(quiet > 1.0 && loud < 1.0);
+         assert!((20.0 * (quiet / loud).log10() - 17.0).abs() < 0.6);
+         assert_eq!(gain("quiet.wav"), quiet);
+-    }
+-}
++        let boosted = f.call(json!({"action":"gain", "path":"quiet.wav", "normalize":true}));
++        assert_eq!(boosted["gain"], 1.0);
++        let output = boosted["normalized"].as_str().unwrap();
++        assert!(Path::new(output).is_file());
++        let cached = f.call(json!({"action":"gain", "path":"quiet.wav", "normalize":true}));
++        assert_eq!(cached, boosted);
++        let loud_copy = f.call(json!({"action":"gain", "path":"loud.wav", "normalize":true}));
++        assert_eq!(loud_copy["gain"], 1.0);
++        assert!(loud_copy["normalized"].is_null());
++        let measure = |path: &str| {
++            let output = Command::new("ffmpeg").args(["-nostdin", "-i", path,
++                "-af", "volumedetect", "-f", "null", "-"]).output().unwrap();
++            let log = String::from_utf8_lossy(&output.stderr);
++            regex::Regex::new(r"mean_volume: (-?[0-9.]+)").unwrap()
++                .captures(&log).unwrap()[1].parse::<f64>().unwrap()
++        };
++        let original = f.0.join("data/quiet.wav");
++        assert!(measure(output) - measure(original.to_str().unwrap()) > 3.0);
++    }
++}

@@ -37,7 +37,7 @@ struct SavesClassicPopupHarness {
         g.openViewer(post, 0);
         events();
         check(!g.stage->isHidden() && g.textClose->isHidden(), "media stage not restored");
-        check(g.viewerPanel->width() == 360 && !g.sideCopy->isHidden(), "media sidebar not restored");
+        check(g.viewerPanel->width() == 360 && g.sideCopy->isHidden(), "media sidebar not restored");
         auto menu = [&](const QString &label, bool enabled) {
             QTimer::singleShot(0, [&] {
                 auto m = qobject_cast<QMenu *>(QApplication::activePopupWidget());
@@ -68,6 +68,18 @@ struct SavesClassicPopupHarness {
         check(copied.open(QIODevice::ReadOnly), "video helper not invoked");
         args = QJsonDocument::fromJson(copied.readAll()).array(); copied.close();
         check(args == QJsonArray{root + "/data/video.mp4"}, "video copy must offer original file");
+        post["media"] = QJsonArray{"test.png", "test.png", "test.png"};
+        post["text"] = "Hello @example.account and https://example.com/";
+        g.openViewer(post, 0);
+        events();
+        check(g.details->toHtml().contains("saves-account:/example.account"), "account mention link missing");
+        check(bool(g.sideName->clicked) && bool(g.sideHandle->clicked), "author link missing");
+        check(g.sideAuthor->isHidden() && g.sidePlay->isHidden() && g.sideCopy->isHidden(), "extra popup buttons visible");
+        check(g.stepViewer(-1) && g.viewedFrame == 2, "previous must wrap");
+        events();
+        check(g.stepViewer(1) && g.viewedFrame == 0, "next must wrap");
+        events();
+        check(g.viewPrevious->isVisible() && g.viewNext->isVisible(), "both carousel arrows required at ends");
         g.closeViewer();
         events();
         g.close();
@@ -78,7 +90,7 @@ struct SavesClassicPopupHarness {
         QJsonArray clips;
         for (int i = 0; i < 6; ++i)
             clips.append(QJsonObject{{"uid", QString("preview:%1").arg(i)},
-                                     {"media", QJsonArray{"preview.mp4"}}, {"preview", "preview.mp4"},
+                                     {"media", QJsonArray{"preview.mp4"}}, {"preview", "missing-short-preview.mp4"},
                                      {"thumb", "test.png"}, {"thumb_w", 80}, {"thumb_h", 60}});
         view.append(clips);
         view.setAnimating(true);
@@ -86,9 +98,19 @@ struct SavesClassicPopupHarness {
         auto players = view.findChildren<QMediaPlayer *>();
         check(players.size() == 6, "every visible clip must autoplay, including clips after the fourth");
         for (auto player : players) {
-            check(!player->audioOutput(), "gallery previews must remain silent");
+            check(player->audioOutput() && player->audioOutput()->volume() == 0, "gallery previews must remain muted");
+            check(player->loops() == QMediaPlayer::Infinite && player->source().fileName() == "preview.mp4", "previews must loop the full source video");
             check(player->videoSink() && player->videoSink()->videoFrame().isValid(), "preview must decode frames");
         }
+        view.hoverVolume = [](double) { return 0.7; };
+        view.hovered = 0;
+        view.setHoverAllowed(true);
+        view.updateHover();
+        check(view.previews.size() == 6, "hover must retain previews");
+        check(!view.hoverPlayer, "hover must not replace the preview player");
+        check(view.previews.value("preview:0").player->audioOutput()->volume() > 0.69, "hover must unmute current preview");
+        view.setHoverAllowed(false);
+        check(view.previews.value("preview:0").player->audioOutput()->volume() == 0, "hover exit must mute preview");
         view.setAnimating(false);
         events();
         check(view.findChildren<QMediaPlayer *>().isEmpty(), "disabling motion must release previews");
