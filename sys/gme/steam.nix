@@ -68,6 +68,13 @@ let
   });
 in
 {
+  environment.systemPackages = [
+    (lib.hiPrio (pkgs.writeShellScriptBin "steam" ''
+      exec ${pkgs.python3.withPackages (p: [ p.pyudev ])}/bin/python ${./steam-session.py} \
+        ${config.programs.steam.package}/bin/steam ${pkgs.gamescope}/bin/gamescope \
+        ${pkgs.procps}/bin/pgrep "$@"
+    ''))
+  ];
   programs.steam = {
     enable = true;
     # gme.steamTheme lives in steam-millennium.nix.
