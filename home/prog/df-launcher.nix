@@ -21,6 +21,11 @@ let
   };
   launchGame = pkgs.writeShellScript "df-direct-game" ''
     set -eu
+    if [ "$1" = --launch-log ]; then
+      export DF_LAUNCHER_RUN_DIR="$2"
+      export PRESSURE_VESSEL_VERBOSE=1
+      shift 2
+    fi
     cd "$1"
     shift
     if [ "$#" -eq 0 ]; then
@@ -35,8 +40,18 @@ let
       "$common/SteamLinuxRuntime/scout-on-soldier-entry-point-v2" -- \
       "$PWD/dwarfort" --nosteam-dfhack
   '';
+  runtime = lib.optionalString (host == "air") "/run/current-system/sw/bin/df-game-runtime ";
   direct = pkgs.writeShellScriptBin "df-launcher-direct" ''
-    exec ${lib.optionalString (host == "air") "/run/current-system/sw/bin/df-game-runtime "}${launchGame} "$@"
+    if [ "$1" != --launch-log ]; then
+      exec ${runtime}${launchGame} "$@"
+    fi
+    run="$2"
+    printf '%s\n' ${lib.escapeShellArg (if host == "air" then "Entering the Air microVM for the x86 Steam runtime." else "Entering the x86 Steam runtime.")}
+    ${runtime}${launchGame} "$@"
+    result=$?
+    printf 'Launcher exited with code %s\n' "$result" > "$run/launcher-exit.pending"
+    mv -T "$run/launcher-exit.pending" "$run/launcher-exit.txt"
+    exit "$result"
   '';
 in
 {
@@ -58,9 +73,9 @@ in
   '';
 
   xdg.desktopEntries.df-launcher = {
-    name = "Dwarf Fortress Launcher";
+    name = "Ultra Lazy Noob Launcher";
     exec = "${launcher}/bin/df-launcher";
-    icon = "applications-games";
+    icon = "steam_icon_975370";
     categories = [ "Game" ];
     terminal = false;
   };

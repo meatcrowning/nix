@@ -1,4 +1,4 @@
-{ stdenv, pkg-config, rustc, glibc, qt6, kdePackages }:
+{ stdenv, pkg-config, rustc, glibc, zlib, qt6, kdePackages }:
 
 stdenv.mkDerivation {
   pname = "df-launcher";
@@ -7,13 +7,13 @@ stdenv.mkDerivation {
 
   nativeBuildInputs = [ pkg-config rustc qt6.wrapQtAppsHook ];
   buildInputs = [
-    qt6.qtbase qt6.qtwayland
+    zlib qt6.qtbase qt6.qtwayland
     kdePackages.plasma-integration kdePackages.oxygen kdePackages.breeze
   ];
 
   buildPhase = ''
     runHook preBuild
-    "$CXX" -std=c++17 -O2 -Wall -Wextra main.cpp -o df-launcher $(pkg-config --cflags --libs Qt6Widgets)
+    "$CXX" -std=c++17 -O2 -Wall -Wextra main.cpp -o df-launcher $(pkg-config --cflags --libs Qt6Widgets zlib)
     # The capture helper runs inside Steam's runtime, including book's microVM.
     rustc --edition=2021 -O -C target-feature=+crt-static -L native=${glibc.static}/lib capture.rs -o df-launcher-capture
     runHook postBuild

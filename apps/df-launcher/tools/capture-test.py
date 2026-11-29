@@ -95,3 +95,23 @@ with tempfile.TemporaryDirectory(prefix="df-ambience-capture-") as temporary:
             assert not loader.exists()
         assert "Game: Exited with code 0" in (run / "result.txt").read_text()
         print(label, "passed")
+
+    # A launch from the Qt pane has its own run directory. The live runtime
+    # streams should stop at the game boundary while the exit is still recorded.
+    run = root / "gui run"
+    run.mkdir()
+    (run / "host.log").touch()
+    runtime.write_text('#!/bin/sh\necho "runtime ready"\necho "runtime warning" >&2\n'
+                       'while [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n')
+    game.write_text('#!/bin/sh\necho "regular game output"\necho "game stderr" >&2\nexit 23\n')
+    environment["DF_LAUNCHER_RUN_DIR"] = str(run)
+    result = subprocess.run([str(binary), "--direct-save", save, *runtime_command],
+                            cwd=work, env=environment, capture_output=True)
+    assert result.returncode == 23
+    assert (run / "process-stdout.txt").read_text() == "runtime ready\n"
+    assert (run / "process-stderr.txt").read_text() == "runtime warning\n"
+    assert (run / "game-stdout.txt").read_text() == "regular game output\n"
+    assert (run / "game-stderr.txt").read_text() == "game stderr\n"
+    assert "Game: Exited with code 23" in (run / "game.txt").read_text()
+    assert "Game runtime: Exited with code 23" in (run / "run.txt").read_text()
+    print("launcher diagnostics passed")

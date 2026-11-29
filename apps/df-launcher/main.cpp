@@ -7,7 +7,16 @@
 #include <QDateTime>
 #include <QIcon>
 #include <QLabel>
-#include <QListWidget>
+#include <QTreeWidget>
+#include <QHeaderView>
+#include <QPlainTextEdit>
+#include <QFontDatabase>
+#include <QHash>
+#include <QLocale>
+#include <QTemporaryDir>
+#include <QtEndian>
+#include <iconv.h>
+#include <zlib.h>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QPushButton>
@@ -18,14 +27,103 @@
 #include <QUrl>
 #include <algorithm>
 
+namespace {
+
+struct SaveDetails {
+    QString fortress;
+    QString world;
+    QByteArray key;
+    int year = 0;
+};
+
+QString decodeName(QByteArray name)
+{
+    iconv_t converter = iconv_open("UTF-8", "CP437");
+    if (converter == reinterpret_cast<iconv_t>(-1))
+        return QString::fromLatin1(name);
+    QByteArray output(name.size() * 4, '\0');
+    char *source = name.data();
+    char *destination = output.data();
+    size_t remaining = name.size();
+    size_t available = output.size();
+    const auto result = iconv(converter, &source, &remaining, &destination, &available);
+    iconv_close(converter);
+    return result == size_t(-1) ? QString() : QString::fromUtf8(output.constData(), output.size() - available);
+}
+
+SaveDetails readSave(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const auto header = file.read(12);
+    if (header.size() != 12)
+        return {};
+    // These versions share a save-summary layout. Unknown versions remain loadable.
+    const auto version = qFromLittleEndian<quint32>(header.constData());
+    if ((version != 3600 && version != 3602)
+        || qFromLittleEndian<quint32>(header.constData() + 4) != 1)
+        return {};
+    auto compressed = file.read(qMin<quint32>(qFromLittleEndian<quint32>(header.constData() + 8), 16384));
+    QByteArray summary(1024, '\0');
+    z_stream stream{};
+    stream.next_in = reinterpret_cast<Bytef *>(compressed.data());
+    stream.avail_in = compressed.size();
+    stream.next_out = reinterpret_cast<Bytef *>(summary.data());
+    stream.avail_out = summary.size();
+    if (inflateInit(&stream) != Z_OK)
+        return {};
+    const auto result = inflate(&stream, Z_NO_FLUSH);
+    inflateEnd(&stream);
+    if (result != Z_OK && result != Z_STREAM_END)
+        return {};
+    summary.resize(stream.total_out);
+
+    qsizetype offset = 166;
+    const auto readName = [&]() -> QByteArray {
+        if (offset + 2 > summary.size())
+            return {};
+        const auto length = qFromLittleEndian<quint16>(summary.constData() + offset);
+        offset += 2;
+        if (length > 255 || offset + length > summary.size()) {
+            offset = summary.size();
+            return {};
+        }
+        const auto name = summary.mid(offset, length);
+        offset += length;
+        if (std::any_of(name.begin(), name.end(), [](unsigned char c) { return c < 32 || c == 127; }))
+            return {};
+        return name;
+    };
+    const auto fortress = readName();
+    const auto nativeWorld = readName();
+    if (nativeWorld.isEmpty() || offset + 12 > summary.size())
+        return {};
+    const auto year = qFromLittleEndian<qint32>(summary.constData() + offset);
+    const auto identity = summary.mid(offset + 4, 8);
+    offset += 12;
+    const auto world = readName();
+    if (world.isEmpty() || year < 0)
+        return {};
+    return {decodeName(fortress), decodeName(world), nativeWorld + '\0' + identity, year};
+}
+
+QString saveName(const QTreeWidgetItem *item)
+{
+    return item ? item->data(0, Qt::UserRole).toString() : QString();
+}
+
+} // namespace
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    app.setApplicationName("Dwarf Fortress Launcher");
+    app.setApplicationName("Ultra Lazy Noob Launcher");
+    app.setDesktopFileName("df-launcher");
     const bool check = app.arguments().contains("--check");
     if (check && app.platformName() != "offscreen")
         return 1;
-    app.setWindowIcon(QIcon::fromTheme("applications-games"));
+    app.setWindowIcon(QIcon::fromTheme("steam_icon_975370", QIcon::fromTheme("applications-games")));
 
     const QDir runs(QDir::homePath() + "/.local/state/df-launcher/runs");
     const auto override = qEnvironmentVariable("DF_STEAM_GAME_DIR");
@@ -36,26 +134,37 @@ int main(int argc, char **argv)
     QWidget window;
     window.setWindowTitle(app.applicationName());
     auto *layout = new QVBoxLayout(&window);
-    auto *launch = new QPushButton("Play Dwarf Fortress with DFHack");
-    auto *saves = new QListWidget;
-    auto *load = new QPushButton("Load Selected Save");
-    load->setEnabled(false);
-    auto *status = new QLabel;
-    status->setTextFormat(Qt::PlainText);
-    status->setWordWrap(true);
-    auto *history = new QListWidget;
-    auto *open = new QPushButton("Open Run Logs");
-    open->setEnabled(false);
+    auto *saves = new QTreeWidget;
+    saves->setHeaderLabels({"Save", "Fortress", "Year", "Last saved", "File size"});
+    saves->setAlternatingRowColors(true);
+    saves->setUniformRowHeights(true);
+    saves->header()->setStretchLastSection(false);
+    saves->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    saves->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     auto *saveLabel = new QLabel("&Saved games");
     saveLabel->setBuddy(saves);
     layout->addWidget(saveLabel);
-    layout->addWidget(saves, 2);
-    layout->addWidget(load);
-    layout->addWidget(launch);
-    layout->addWidget(status);
-    layout->addWidget(new QLabel("Recent runs"));
-    layout->addWidget(history);
-    layout->addWidget(open);
+    layout->addWidget(saves, 3);
+
+    auto *log = new QPlainTextEdit;
+    log->setReadOnly(true);
+    log->setMaximumBlockCount(3000);
+    log->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    log->setPlaceholderText("Launch diagnostics will appear here.");
+    auto *logLabel = new QLabel("Launch &log");
+    logLabel->setBuddy(log);
+    layout->addWidget(logLabel);
+    layout->addWidget(log, 2);
+
+    auto *buttons = new QHBoxLayout;
+    auto *open = new QPushButton("Open Run Logs");
+    auto *launch = new QPushButton("Play with DFHack");
+    auto *load = new QPushButton("Load Selected Save");
+    buttons->addWidget(open);
+    buttons->addStretch();
+    buttons->addWidget(launch);
+    buttons->addWidget(load);
+    layout->addLayout(buttons);
 
     const auto saveDirectory = [&] {
         if (QFileInfo::exists(game + "/prefs/portable.txt"))
@@ -63,46 +172,102 @@ int main(int argc, char **argv)
         return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
                     + "/Bay 12 Games/Dwarf Fortress/save");
     };
-    const auto startGame = [&](const QString &save) {
-        if (!QFileInfo(game + "/dwarfort").isExecutable()
-            || !QFileInfo(common + "/SteamLinuxRuntime_soldier/_v2-entry-point").isExecutable()
-            || !QFileInfo(common + "/SteamLinuxRuntime/scout-on-soldier-entry-point-v2").isExecutable()) {
-            status->setText("Dwarf Fortress or its Linux runtime could not be found.");
+    QString runPath;
+    QHash<QString, qint64> offsets;
+    bool running = false;
+    const auto updateButtons = [&] {
+        launch->setEnabled(!running);
+        load->setEnabled(!running && !saveName(saves->currentItem()).isEmpty());
+        open->setEnabled(!runPath.isEmpty());
+    };
+    const auto pollLog = [&] {
+        if (!running)
             return;
+        const QDir run(runPath);
+        const bool finished = QFileInfo::exists(run.filePath("launcher-exit.txt"));
+        for (const auto &name : {"host.log", "run.txt", "process-stdout.txt",
+                                 "process-stderr.txt", "game.txt", "launcher-exit.txt"}) {
+            QFile file(run.filePath(name));
+            if (!file.open(QIODevice::ReadOnly) || !file.seek(offsets.value(name)))
+                continue;
+            while (!file.atEnd()) {
+                auto line = file.readLine();
+                if (line.isEmpty() || (!finished && !line.endsWith('\n')))
+                    break;
+                if (line.endsWith('\n'))
+                    line.chop(1);
+                log->appendPlainText(QString::fromUtf8(line));
+                offsets[name] = file.pos();
+            }
+        }
+        if (finished) {
+            running = false;
+            updateButtons();
+        }
+    };
+    const auto startGame = [&](const QString &save) {
+        if (running)
+            return;
+        log->clear();
+        runPath.clear();
+        offsets.clear();
+        updateButtons();
+        log->appendPlainText(save.isEmpty() ? "Preparing to launch Dwarf Fortress with DFHack."
+                                           : "Preparing to load save " + save + ".");
+        for (const auto &path : {game + "/dwarfort",
+                                 common + "/SteamLinuxRuntime_soldier/_v2-entry-point",
+                                 common + "/SteamLinuxRuntime/scout-on-soldier-entry-point-v2"}) {
+            if (!QFileInfo(path).isExecutable()) {
+                log->appendPlainText("Missing executable: " + path);
+                return;
+            }
+            log->appendPlainText("Found " + path);
         }
         if (!save.isEmpty() && !QFileInfo(saveDirectory().filePath(save + "/world.sav")).isFile()) {
-            status->setText("That save is no longer available.");
+            log->appendPlainText("That save is no longer available.");
             return;
         }
+        const auto executable = QStandardPaths::findExecutable("df-launcher-direct");
+        if (executable.isEmpty() || !QDir().mkpath(runs.path())) {
+            log->appendPlainText("Could not find the launch helper or create the run logs directory.");
+            return;
+        }
+        QTemporaryDir run(runs.filePath(QDateTime::currentDateTimeUtc().toString("yyyyMMdd-HHmmss") + "-XXXXXX"));
+        if (!run.isValid()) {
+            log->appendPlainText("Could not create the run directory: " + run.errorString());
+            return;
+        }
+        run.setAutoRemove(false);
+        runPath = run.path();
+        log->appendPlainText("Starting " + executable);
         QProcess launcher;
-        launcher.setProgram(QStandardPaths::findExecutable("df-launcher-direct"));
-        QStringList arguments{game};
+        launcher.setProgram(executable);
+        QStringList arguments{"--launch-log", runPath, game};
         if (!save.isEmpty())
             arguments.append(save);
         launcher.setArguments(arguments);
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.remove("QT_PLUGIN_PATH");
         launcher.setProcessEnvironment(environment);
-        status->setText(launcher.startDetached()
-                            ? (save.isEmpty() ? "Starting Dwarf Fortress." : "Loading " + save + "…")
-                            : "Could not start the game launcher.");
+        launcher.setProcessChannelMode(QProcess::MergedChannels);
+        launcher.setStandardOutputFile(run.filePath("host.log"));
+        running = launcher.startDetached();
+        if (!running)
+            log->appendPlainText("Could not start the game launcher.");
+        updateButtons();
+    };
+    const auto loadItem = [&](QTreeWidgetItem *item) {
+        const auto save = saveName(item);
+        if (!save.isEmpty())
+            startGame(save);
     };
     QObject::connect(launch, &QPushButton::clicked, &window, [&] { startGame({}); });
-    QObject::connect(saves, &QListWidget::currentItemChanged, &window,
-                     [load](QListWidgetItem *item) { load->setEnabled(item != nullptr); });
-    QObject::connect(load, &QPushButton::clicked, &window, [&] {
-        if (auto *item = saves->currentItem())
-            startGame(item->text());
-    });
-    QObject::connect(saves, &QListWidget::itemActivated, &window, [&](QListWidgetItem *item) {
-        startGame(item->text());
-    });
-    QObject::connect(history, &QListWidget::currentItemChanged, &window,
-                     [open](QListWidgetItem *item) { open->setEnabled(item != nullptr); });
+    QObject::connect(saves, &QTreeWidget::currentItemChanged, &window, updateButtons);
+    QObject::connect(load, &QPushButton::clicked, &window, [&] { loadItem(saves->currentItem()); });
+    QObject::connect(saves, &QTreeWidget::itemActivated, &window, loadItem);
     QObject::connect(open, &QPushButton::clicked, &window, [&] {
-        const auto name = history->currentItem()->data(Qt::UserRole).toString();
-        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(runs.filePath(name))))
-            status->setText("Could not open the run directory.");
+        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(runPath)))
+            log->appendPlainText("Could not open the run directory.");
     });
 
     QStringList previousSaves;
@@ -119,60 +284,70 @@ int main(int argc, char **argv)
         std::stable_sort(worlds.begin(), worlds.end(), [](const QFileInfo &a, const QFileInfo &b) {
             return a.lastModified() > b.lastModified();
         });
-        QStringList names;
+        QStringList snapshot;
         for (const auto &world : worlds)
-            names.append(world.dir().dirName());
-        saveLabel->setText(names.isEmpty() ? "No saved games found" : "&Saved games");
-        if (names == previousSaves)
+            snapshot.append(world.filePath() + '\n' + QString::number(world.size()) + '\n'
+                            + QString::number(world.lastModified().toMSecsSinceEpoch()));
+        saveLabel->setText(worlds.isEmpty() ? "No saved games found" : "&Saved games");
+        if (snapshot == previousSaves)
             return;
-        previousSaves = names;
-        const auto selected = saves->currentItem() ? saves->currentItem()->text() : QString();
+        previousSaves = snapshot;
+        const auto selected = saveName(saves->currentItem());
+        QHash<QByteArray, bool> expanded;
+        for (int index = 0; index < saves->topLevelItemCount(); ++index) {
+            auto *group = saves->topLevelItem(index);
+            expanded.insert(group->data(0, Qt::UserRole + 1).toByteArray(), group->isExpanded());
+        }
         saves->clear();
-        saves->addItems(names);
-        if (!names.isEmpty())
-            saves->setCurrentRow(qMax<qsizetype>(0, names.indexOf(selected)));
-    };
-    QStringList previousRows;
-    const auto refresh = [&] {
-        refreshSaves();
-        const auto folders = runs.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot,
-                                                QDir::Name | QDir::Reversed);
-        QStringList rows;
-        for (const auto &folder : folders) {
-            QFile result(folder.filePath() + "/result.txt");
-            const auto summary = result.open(QIODevice::ReadOnly)
-                ? QString::fromUtf8(result.readLine()).trimmed()
-                : QString("No exit recorded yet");
-            rows.append(folder.fileName() + '\n' + summary);
+        QHash<QByteArray, QTreeWidgetItem *> groups;
+        QTreeWidgetItem *first = nullptr;
+        QTreeWidgetItem *selection = nullptr;
+        for (const auto &world : worlds) {
+            const auto details = readSave(world.filePath());
+            auto *group = groups.value(details.key);
+            if (!group) {
+                group = new QTreeWidgetItem(saves, {details.world.isEmpty() ? "Unidentified worlds" : details.world});
+                group->setFlags(group->flags() & ~Qt::ItemIsSelectable);
+                group->setFirstColumnSpanned(true);
+                group->setData(0, Qt::UserRole + 1, details.key);
+                auto font = group->font(0);
+                font.setBold(true);
+                group->setFont(0, font);
+                groups.insert(details.key, group);
+            }
+            const auto name = world.dir().dirName();
+            auto *item = new QTreeWidgetItem(group, {
+                name, details.fortress,
+                details.world.isEmpty() ? QString() : QString::number(details.year),
+                QLocale().toString(world.lastModified(), QLocale::ShortFormat),
+                QLocale().formattedDataSize(world.size())
+            });
+            item->setData(0, Qt::UserRole, name);
+            item->setToolTip(0, world.dir().absolutePath());
+            if (!first)
+                first = item;
+            if (name == selected)
+                selection = item;
+            if (check)
+                std::printf("%s\t%s\t%s\t%s\n", qPrintable(group->text(0)), qPrintable(name),
+                            qPrintable(item->text(1)), qPrintable(item->text(2)));
         }
-        if (rows == previousRows)
-            return;
-        previousRows = rows;
-        const auto selected = history->currentItem()
-            ? history->currentItem()->data(Qt::UserRole).toString()
-            : QString();
-        history->clear();
-        for (qsizetype index = 0; index < folders.size(); ++index) {
-            const auto key = folders[index].fileName();
-            auto *item = new QListWidgetItem(
-                folders[index].birthTime().toLocalTime().toString(Qt::ISODate)
-                    + "  ·  " + rows[index].section('\n', 1), history);
-            item->setData(Qt::UserRole, key);
-            if (key == selected)
-                history->setCurrentItem(item);
-        }
-        if (history->count() && !history->currentItem())
-            history->setCurrentRow(0);
+        for (auto it = groups.cbegin(); it != groups.cend(); ++it)
+            it.value()->setExpanded(expanded.value(it.key(), true));
+        if (selection || first)
+            saves->setCurrentItem(selection ? selection : first);
     };
-    QTimer timer;
-    QObject::connect(&timer, &QTimer::timeout, &window, refresh);
-    timer.start(2000);
-    refresh();
-    if (check) {
-        std::puts(qPrintable(app.style()->objectName()));
+    QTimer saveTimer;
+    QObject::connect(&saveTimer, &QTimer::timeout, &window, refreshSaves);
+    saveTimer.start(2000);
+    QTimer logTimer;
+    QObject::connect(&logTimer, &QTimer::timeout, &window, pollLog);
+    logTimer.start(200);
+    refreshSaves();
+    updateButtons();
+    if (check)
         return 0;
-    }
-    window.resize(540, 490);
+    window.resize(900, 620);
     window.show();
     return app.exec();
 }

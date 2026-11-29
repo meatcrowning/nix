@@ -96,6 +96,7 @@ fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsStri
     writeln!(report, "LD_PRELOAD: {:?}", env::var_os("LD_PRELOAD"))?;
 
     if Path::new("dfhack-config").is_dir() {
+        writeln!(report, "Preparing DFHack Linux mod shims")?;
         if let Err(error) = install_linux_shims() {
             writeln!(report, "Linux mod shims unavailable: {error}")?;
         }
@@ -104,6 +105,7 @@ fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsStri
     let mut command = Command::new(program);
     command.args(args);
     if let Some(save) = save {
+        writeln!(report, "Preparing automatic loading for {save:?}")?;
         if let Err(error) = install_save_loader() {
             let summary = format!("Could not prepare automatic save loading: {error}");
             writeln!(report, "{summary}")?;
@@ -134,8 +136,16 @@ fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsStri
             }
         }
     }
+    if run.join("host.log").is_file() {
+        // The launch pane follows the runtime streams. Keep game output in
+        // separate files from the point the executable starts.
+        command.stdout(File::create(run.join("game-stdout.txt"))?)
+            .stderr(File::create(run.join("game-stderr.txt"))?);
+    }
+    writeln!(report, "Starting the game executable")?;
     let result = match command.spawn() {
         Ok(mut child) => {
+            writeln!(report, "Game process started (PID {})", child.id())?;
             let maps = format!("/proc/{}/maps", child.id());
             let mut status = None;
             let mut overlay = None;
@@ -166,7 +176,7 @@ fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsStri
         Err(error) => Err(error),
     };
     let (summary, code) = describe_exit(result);
-    writeln!(report, "{summary}")?;
+    writeln!(report, "Game: {summary}")?;
     if let (Some(before), Some(after)) = (oom_before, oom_kills()) {
         writeln!(report, "System OOM kills during game: {}", after.saturating_sub(before))?;
     }
@@ -206,9 +216,14 @@ fn capture() -> io::Result<i32> {
     // Use the same home-relative path in Steam's runtime and on the desktop.
     let runs = PathBuf::from(home).join(".local/state/df-launcher/runs");
     fs::DirBuilder::new().recursive(true).mode(0o700).create(&runs)?;
-    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?;
-    let run = runs.join(format!("{:010}.{:09}-{}", timestamp.as_secs(), timestamp.subsec_nanos(), process::id()));
-    fs::DirBuilder::new().mode(0o700).create(&run)?;
+    let run = if let Some(path) = env::var_os("DF_LAUNCHER_RUN_DIR").filter(|_| direct) {
+        PathBuf::from(path)
+    } else {
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?;
+        let run = runs.join(format!("{:010}.{:09}-{}", timestamp.as_secs(), timestamp.subsec_nanos(), process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&run)?;
+        run
+    };
     let mut report = File::create(run.join("run.txt"))?;
     writeln!(report, "Working directory: {}", env::current_dir()?.display())?;
     writeln!(report, "Command: {program:?}")?;
@@ -233,6 +248,7 @@ fn capture() -> io::Result<i32> {
         }
         args.splice(index..index, wrapper);
     }
+    writeln!(report, "Runtime arguments: {args:?}")?;
     let result = Command::new(program)
         .args(args)
         .stdout(File::create(run.join("process-stdout.txt"))?)
