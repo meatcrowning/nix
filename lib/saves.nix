@@ -6,12 +6,13 @@
   coreutils, openssh, python3, hostQt ? null, rustTarget ? null, classic ? false }:
 let
   cross = hostQt != null;
+  cookiePython = python3.withPackages (_: gallery-dl.propagatedBuildInputs);
 in
 stdenv.mkDerivation {
   pname = if classic then "saves-classic" else "saves";
   version = "0-${src.shortRev or "dirty"}";
   inherit src;
-  patches = lib.optional classic ./saves-classic-popup.patch;
+  patches = [ ./saves-instagram.patch ] ++ lib.optional classic ./saves-classic-popup.patch;
   cargoDeps = importCargoLock { lockFile = "${src}/Cargo.lock"; };
   nativeBuildInputs = [ cmake cargo rustc cargoSetupHook wrapQtAppsHook ];
   buildInputs = [ qt6.qtbase qt6.qtmultimedia qt6.qtsvg libglvnd vulkan-headers ];
@@ -94,6 +95,9 @@ EOF
   qtWrapperArgs = [
     "--suffix PATH : ${lib.makeBinPath [ ffmpeg yt-dlp gallery-dl curl coreutils openssh ]}"
     "--set-default SAVES_PEER ${peer}"
+    "--set SAVES_COOKIE_PYTHON ${cookiePython}/bin/python3"
+    "--set SAVES_GALLERY_MODULE ${gallery-dl}/${python3.sitePackages}"
+    "--set SAVES_INSTAGRAM_FETCH ${./saves-instagram.py}"
   ] ++ lib.optionals classic [
     "--set SAVES_CLIPFILE_PYTHON ${python3}/bin/python3"
     "--set SAVES_CLIPFILE ${../apps/pylib/clipfile.py}"

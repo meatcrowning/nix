@@ -1,0 +1,18 @@
+--- a/src/ingest.rs
++++ b/src/ingest.rs
+@@ -696,5 +696,15 @@
+ // gallery-dl with Surfer's logged-in session.
+ fn gallery(root: &Path, config: &str, args: &[&str]) -> Result<()> {
++    if args.iter().any(|url| url.starts_with("https://www.instagram.com/") && url.ends_with("/saved/")) {
++        let status = Command::new(std::env::var("SAVES_COOKIE_PYTHON")?)
++            .arg(std::env::var("SAVES_INSTAGRAM_FETCH")?)
++            .arg(config)
++            .args(args)
++            .current_dir(root)
++            .status()?;
++        anyhow::ensure!(status.success(), "Instagram fetch exited with {status}");
++        return Ok(());
++    }
+     let home = std::env::var("HOME")?;
+     let cookie = format!("chromium:{home}/.local/share/surfer/surfer/QtWebEngine/surfer");
+     let status = Command::new("gallery-dl")
