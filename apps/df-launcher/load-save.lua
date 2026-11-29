@@ -1,24 +1,113 @@
 -- Owned by Dwarf Fortress Launcher. The selection belongs to this game process.
 local save = os.getenv('DF_LAUNCHER_SAVE')
-if not save or save == '' then return end
+if not save or save == '' or dfhack.df_launcher_save_started then return end
+dfhack.df_launcher_save_started = true
 
-local function load_when_ready()
-    if not save then return end
-    if not dfhack.gui.getViewscreenByType(df.viewscreen_titlest, 0) and
-        not dfhack.gui.getViewscreenByType(df.viewscreen_loadgamest, 0) then
-        return
+local gui = require('gui')
+local mode = df.title_mode_type
+local function folder(path)
+    return path and path:match('([^/]+)/?$')
+end
+
+local function report(message)
+    local log = os.getenv('DF_LAUNCHER_SAVE_LOG')
+    local file = log and io.open(log, 'a')
+    if file then
+        file:write(message, '\n')
+        file:close()
     end
-    dfhack.onStateChange.df_launcher_load_save = nil
-    local selected = save
-    save = nil
-    -- DFHack 53.17 gates this script's first interactive invocation. Dispatch
-    -- it directly so the launcher can pass a literal name in one invocation.
-    dfhack.run_script_with_env(nil, 'load-save', nil, selected)
+    dfhack.println(message)
+end
+
+-- The current title screen draws its save lists directly and handles mouse
+-- clicks itself. Clicking a rendered row uses the game's normal load path.
+local function click_row(title, label)
+    local width, height = dfhack.screen.getWindowSize()
+    for y = 0, height - 1 do
+        local row = {}
+        for x = 0, width - 1 do
+            local tile = dfhack.screen.readTile(x, y)
+            local ch = tile and tonumber(tile.ch)
+            row[x + 1] = ch and ch >= 32 and ch <= 126 and string.char(ch) or ' '
+        end
+        local x = table.concat(row):find(label, 1, true)
+        if x then
+            local gps = df.global.gps
+            local old_x, old_y = gps.mouse_x, gps.mouse_y
+            gps.mouse_x, gps.mouse_y = x - 1, y
+            gui.simulateInput(title, '_MOUSE_L')
+            gps.mouse_x, gps.mouse_y = old_x, old_y
+            return true
+        end
+    end
+end
+
+local target, world_index, save_index, loaded
+local function advance()
+    local loading = dfhack.gui.getViewscreenByType(df.viewscreen_loadgamest, 0)
+    if loading then
+        report('Dwarf Fortress is loading ' .. save)
+        return true
+    end
+    local title = dfhack.gui.getCurViewscreen(true)
+    if not df.viewscreen_titlest:is_instance(title) then return end
+    if title.mode == mode.MAIN_MENU then
+        for _, entry in ipairs(title.savegame_header) do
+            if folder(entry.full_path) == save then
+                target = entry
+                break
+            end
+        end
+        assert(target, 'save folder is missing from the game menu')
+        click_row(title, 'Continue active game')
+    elseif title.mode == mode.CONTINUE_ACTIVE_WORLD then
+        if not world_index then
+            local world = target.world_header
+            for i, entry in ipairs(title.savegame_header_world) do
+                local header = entry.world_header
+                if header.id1 == world.id1 and header.id2 == world.id2 then
+                    world_index = i
+                    break
+                end
+            end
+            assert(world_index, 'world is missing from the game menu')
+            title.scroll_position_world_choice = world_index
+        elseif title.scroll_position_world_choice == world_index then
+            click_row(title, 'World: ')
+        end
+    elseif title.mode == mode.CONTINUE_ACTIVE then
+        if not save_index then
+            for i, entry in ipairs(title.savegame_header_game) do
+                if entry.full_path == target.full_path then
+                    save_index = i
+                    break
+                end
+            end
+            assert(save_index, 'save is missing from its world menu')
+            title.scroll_position_game_choice = save_index
+        elseif title.scroll_position_game_choice == save_index then
+            click_row(title, 'Folder: ')
+        end
+    end
+end
+
+local function poll(tries)
+    if loaded then return end
+    local ok, done = pcall(advance)
+    if not ok or (not done and tries == 0) then
+        dfhack.onStateChange.df_launcher_load_save = nil
+        report(('Could not automatically load %s: %s'):format(save, ok and 'the game menu did not respond' or done))
+    elseif not done then
+        dfhack.timeout(5, 'frames', function() poll(tries - 1) end)
+    end
 end
 
 dfhack.onStateChange.df_launcher_load_save = function(code)
-    if code == SC_VIEWSCREEN_CHANGED then
-        dfhack.timeout(1, 'frames', load_when_ready)
+    if code == SC_WORLD_LOADED then
+        dfhack.onStateChange.df_launcher_load_save = nil
+        loaded = true
+        local actual = folder(dfhack.getSavePath())
+        report(actual == save and ('Loaded save ' .. save) or ('Game opened save ' .. tostring(actual) .. ' instead of ' .. save))
     end
 end
-load_when_ready()
+dfhack.timeout(5, 'frames', function() poll(120) end)

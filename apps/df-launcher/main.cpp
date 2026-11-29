@@ -186,7 +186,7 @@ int main(int argc, char **argv)
         const QDir run(runPath);
         const bool finished = QFileInfo::exists(run.filePath("launcher-exit.txt"));
         for (const auto &name : {"host.log", "run.txt", "process-stdout.txt",
-                                 "process-stderr.txt", "game.txt", "launcher-exit.txt"}) {
+                                 "process-stderr.txt", "game.txt", "save-load.txt", "launcher-exit.txt"}) {
             QFile file(run.filePath(name));
             if (!file.open(QIODevice::ReadOnly) || !file.seek(offsets.value(name)))
                 continue;

@@ -114,6 +114,7 @@ fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsStri
         }
         writeln!(report, "Requested save: {save:?}")?;
         command.env("DF_LAUNCHER_SAVE", save);
+        command.env("DF_LAUNCHER_SAVE_LOG", run.join("save-load.txt"));
     }
     let ambience = env::var_os("HOME").map(PathBuf::from)
         .map(|home| home.join(".local/share/df-launcher/ambience.so"));

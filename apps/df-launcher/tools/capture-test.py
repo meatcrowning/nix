@@ -76,7 +76,8 @@ with tempfile.TemporaryDirectory(prefix="df-ambience-capture-") as temporary:
         work.mkdir()
         (work / "dfhack-config").mkdir()
         environment = dict(os.environ, HOME=str(home))
-        for key in ("LD_PRELOAD", "DF_AMBIENCE_FIX", "DF_AMBIENCE_STATE", "DF_LAUNCHER_SAVE"):
+        for key in ("LD_PRELOAD", "DF_AMBIENCE_FIX", "DF_AMBIENCE_STATE",
+                    "DF_LAUNCHER_SAVE", "DF_LAUNCHER_SAVE_LOG"):
             environment.pop(key, None)
         subprocess.run([str(binary), *command, "argument with spaces"], cwd=work,
                        env=environment, capture_output=True, check=True)
@@ -89,9 +90,11 @@ with tempfile.TemporaryDirectory(prefix="df-ambience-capture-") as temporary:
         loader = work / "dfhack-config/scripts/df-launcher-load-save.lua"
         if label == "direct-save":
             assert recorded["env"]["DF_LAUNCHER_SAVE"] == save
+            assert recorded["env"]["DF_LAUNCHER_SAVE_LOG"] == str(run / "save-load.txt")
             assert loader.read_text() == (Path(__file__).parent.parent / "load-save.lua").read_text()
         else:
             assert "DF_LAUNCHER_SAVE" not in recorded["env"]
+            assert "DF_LAUNCHER_SAVE_LOG" not in recorded["env"]
             assert not loader.exists()
         assert "Game: Exited with code 0" in (run / "result.txt").read_text()
         print(label, "passed")
