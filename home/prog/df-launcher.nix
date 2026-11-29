@@ -22,8 +22,14 @@ let
   launchGame = pkgs.writeShellScript "df-direct-game" ''
     set -eu
     cd "$1"
+    shift
+    if [ "$#" -eq 0 ]; then
+      set -- --direct
+    else
+      set -- --direct-save "$1"
+    fi
     common=$(dirname "$PWD")
-    exec "$HOME/.local/share/df-launcher/capture" --direct \
+    exec "$HOME/.local/share/df-launcher/capture" "$@" \
       ${x86.steam.run}/bin/steam-run \
       "$common/SteamLinuxRuntime_soldier/_v2-entry-point" --verb=waitforexitandrun -- \
       "$common/SteamLinuxRuntime/scout-on-soldier-entry-point-v2" -- \

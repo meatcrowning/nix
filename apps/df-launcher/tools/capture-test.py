@@ -67,13 +67,16 @@ with tempfile.TemporaryDirectory(prefix="df-ambience-capture-") as temporary:
     runtime = root / "runtime"
     runtime.write_text('#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n')
     runtime.chmod(0o755)
+    runtime_command = [str(runtime), "--runtime-option", "--", str(game)]
+    save = 'autosave 1 "quoted"'
     for label, command in (("direct-game", [str(game)]),
-                           ("steam-runtime", [str(runtime), "--runtime-option", "--", str(game)])):
+                           ("steam-runtime", runtime_command),
+                           ("direct-save", ["--direct-save", save, *runtime_command])):
         work = root / label
         work.mkdir()
         (work / "dfhack-config").mkdir()
         environment = dict(os.environ, HOME=str(home))
-        for key in ("LD_PRELOAD", "DF_AMBIENCE_FIX", "DF_AMBIENCE_STATE"):
+        for key in ("LD_PRELOAD", "DF_AMBIENCE_FIX", "DF_AMBIENCE_STATE", "DF_LAUNCHER_SAVE"):
             environment.pop(key, None)
         subprocess.run([str(binary), *command, "argument with spaces"], cwd=work,
                        env=environment, capture_output=True, check=True)
@@ -83,5 +86,12 @@ with tempfile.TemporaryDirectory(prefix="df-ambience-capture-") as temporary:
         assert recorded["env"]["LD_PRELOAD"] == str(library)
         assert recorded["env"]["DF_AMBIENCE_STATE"] == str(run / "ambience-state.txt")
         assert recorded["args"] == ["argument with spaces"]
+        loader = work / "dfhack-config/scripts/df-launcher-load-save.lua"
+        if label == "direct-save":
+            assert recorded["env"]["DF_LAUNCHER_SAVE"] == save
+            assert loader.read_text() == (Path(__file__).parent.parent / "load-save.lua").read_text()
+        else:
+            assert "DF_LAUNCHER_SAVE" not in recorded["env"]
+            assert not loader.exists()
         assert "Game: Exited with code 0" in (run / "result.txt").read_text()
         print(label, "passed")

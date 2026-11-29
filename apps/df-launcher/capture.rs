@@ -73,7 +73,24 @@ fn install_linux_shims() -> io::Result<()> {
     Ok(())
 }
 
-fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsString>) -> io::Result<i32> {
+fn install_save_loader() -> io::Result<()> {
+    for (path, contents) in [
+        ("dfhack-config/scripts/df-launcher-load-save.lua", include_str!("load-save.lua")),
+        ("dfhack-config/init/dfhack.df-launcher-load-save.init", "# Owned by Dwarf Fortress Launcher.\ndf-launcher-load-save\n"),
+    ] {
+        let path = Path::new(path);
+        if fs::read_to_string(path).ok().as_deref() == Some(contents) {
+            continue;
+        }
+        fs::create_dir_all(path.parent().unwrap())?;
+        let temporary = path.with_extension(format!("{}.new", process::id()));
+        fs::write(&temporary, contents)?;
+        fs::rename(temporary, path)?;
+    }
+    Ok(())
+}
+
+fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsString>, save: Option<OsString>) -> io::Result<i32> {
     let mut report = File::create(run.join("game.txt"))?;
     writeln!(report, "Executable: {program:?}")?;
     writeln!(report, "LD_PRELOAD: {:?}", env::var_os("LD_PRELOAD"))?;
@@ -86,6 +103,16 @@ fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsStri
     let oom_before = oom_kills();
     let mut command = Command::new(program);
     command.args(args);
+    if let Some(save) = save {
+        if let Err(error) = install_save_loader() {
+            let summary = format!("Could not prepare automatic save loading: {error}");
+            writeln!(report, "{summary}")?;
+            fs::write(run.join("game-result.txt"), format!("Game: {summary}\n"))?;
+            return Ok(1);
+        }
+        writeln!(report, "Requested save: {save:?}")?;
+        command.env("DF_LAUNCHER_SAVE", save);
+    }
     let ambience = env::var_os("HOME").map(PathBuf::from)
         .map(|home| home.join(".local/share/df-launcher/ambience.so"));
     if env::var_os("DF_AMBIENCE_FIX").as_deref() != Some(OsStr::new("0")) {
@@ -154,10 +181,22 @@ fn capture() -> io::Result<i32> {
     })?;
     if program == "--capture-game" {
         let run = args.next().ok_or(io::ErrorKind::InvalidInput)?;
-        let executable = args.next().ok_or(io::ErrorKind::InvalidInput)?;
-        return capture_game(Path::new(&run), executable, args);
+        let mut executable = args.next().ok_or(io::ErrorKind::InvalidInput)?;
+        let save = if executable == "--load-save" {
+            let save = args.next().ok_or(io::ErrorKind::InvalidInput)?;
+            executable = args.next().ok_or(io::ErrorKind::InvalidInput)?;
+            Some(save)
+        } else {
+            None
+        };
+        return capture_game(Path::new(&run), executable, args, save);
     }
-    let direct = program == "--direct";
+    let save = if program == "--direct-save" {
+        Some(args.next().ok_or(io::ErrorKind::InvalidInput)?)
+    } else {
+        None
+    };
+    let direct = program == "--direct" || save.is_some();
     if direct {
         program = args.next().ok_or(io::ErrorKind::InvalidInput)?;
     }
@@ -181,19 +220,18 @@ fn capture() -> io::Result<i32> {
             && Path::new(argument).file_name() == Some(OsStr::new("dwarfort"))
     }).map(|(index, _)| index);
     let direct_game = Path::new(&program).file_name() == Some(OsStr::new("dwarfort"));
-    if direct_game {
-        args.splice(0..0, [
-            OsString::from("--capture-game"),
-            run.clone().into_os_string(),
-            program,
-        ]);
-        program = env::current_exe()?.into_os_string();
-    } else if let Some(index) = game {
-        args.splice(index..index, [
-            env::current_exe()?.into_os_string(),
-            OsString::from("--capture-game"),
-            run.clone().into_os_string(),
-        ]);
+    if let Some(index) = game.or(direct_game.then_some(0)) {
+        let capture = env::current_exe()?.into_os_string();
+        let mut wrapper = vec![OsString::from("--capture-game"), run.clone().into_os_string()];
+        if let Some(save) = save {
+            wrapper.extend([OsString::from("--load-save"), save]);
+        }
+        if direct_game {
+            wrapper.push(std::mem::replace(&mut program, capture));
+        } else {
+            wrapper.insert(0, capture);
+        }
+        args.splice(index..index, wrapper);
     }
     let result = Command::new(program)
         .args(args)
