@@ -135,7 +135,7 @@ def main():
                 pass
         root = save_root()
         if action == 'manifest':
-            print(','.join(digest(folder) for folder in folders(root)))
+            print('ulnl-saves-v2:' + ','.join(digest(folder) for folder in folders(root)))
         elif action == 'export':
             export(root, sys.stdout.buffer, sys.argv[2].split(',') if len(sys.argv) > 2 else ())
         elif action == 'receive':
@@ -148,7 +148,9 @@ def main():
             with tempfile.TemporaryFile() as errors:
                 manifest = subprocess.run([*ssh, 'manifest'], stdout=subprocess.PIPE, stderr=errors,
                                           check=True, timeout=300).stdout.decode().strip()
-            remote_known = set(manifest.split(','))
+            if not manifest.startswith('ulnl-saves-v2:'):
+                raise RuntimeError('Update ULNL on the other host before syncing provenance.')
+            remote_known = set(manifest.removeprefix('ulnl-saves-v2:').split(','))
             if any(len(value) != 64 or any(c not in '0123456789abcdef' for c in value)
                    for value in remote_known if value):
                 raise RuntimeError('Invalid remote save manifest.')

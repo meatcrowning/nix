@@ -28,7 +28,9 @@ local play. The Saves menu exposes manual sync and the save directory.
 `saves.py` owns portable/nonportable save detection, content manifests, and
 safe staged imports. `.ulnl-origin` records host, content digest and world.sav
 mtime/size; exclude it from content hashes. Changed content acquires the local
-host as its origin. Transfer only missing content hashes. Never delete saves
+host as its origin. The `ulnl-saves-v2:` manifest prefix prevents exchanges with
+older helpers that count origin metadata as save content. Transfer only missing
+content hashes. Never delete saves
 or overwrite differing content: import a conflicting copy with a source/hash
 suffix. Identical content is deduplicated across directory names. Exclude
 `current`, links, and special files. Preserve world.sav timestamps so the newest
