@@ -11,7 +11,7 @@ import pyudev
 def has_controller(context):
     return any(
         dev.properties.get("ID_INPUT_JOYSTICK") == "1"
-        and "/virtual/" not in dev.sys_path
+        and not dev.sys_path.startswith("/sys/devices/virtual/input/")
         for dev in context.list_devices(subsystem="input", sys_name="event*")
     )
 
