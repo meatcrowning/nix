@@ -46,8 +46,15 @@ with tempfile.TemporaryDirectory(prefix="df-ambience-capture-") as temporary:
         else:
             assert "DF_AMBIENCE_STATE" not in child_environment
             assert not script.exists()
+        shim = work / "dfhack-config/scripts/internal/dwarf-talk/compatibility.lua"
         if label == "blocked":
             assert "Activity observer unavailable:" in (run / "game.txt").read_text()
+            assert "Linux mod shims unavailable:" in (run / "game.txt").read_text()
+        else:
+            # Shims are independent of the ambience repair switch.
+            source = Path(__file__).parent.parent / "shims/dwarf-talk-compatibility.lua"
+            assert shim.read_text() == source.read_text()
+            assert "flowing_waves.waves" in (work / "dfhack-config/init/onMapLoad.improved-water.init").read_text()
         assert "Exited with code 0" in (run / "game-result.txt").read_text()
         print(label, "passed")
 

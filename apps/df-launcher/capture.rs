@@ -50,11 +50,37 @@ fn install_activity_observer() -> io::Result<()> {
     Ok(())
 }
 
+// Linux stand-ins for Workshop mods whose native parts are Windows-only.
+fn install_linux_shims() -> io::Result<()> {
+    for (path, contents) in [
+        ("dfhack-config/scripts/internal/dwarf-talk/compatibility.lua", include_str!("shims/dwarf-talk-compatibility.lua")),
+        ("dfhack-config/scripts/df-launcher-smooth-movement.lua", include_str!("shims/smooth-movement.lua")),
+        ("dfhack-config/init/onMapLoad.linux-smooth-movement.init", "# Owned by Dwarf Fortress Launcher.\ndf-launcher-smooth-movement\n"),
+        // Improved Water draws the ocean waves itself; older worlds still load Flowing Waves.
+        ("dfhack-config/init/onMapLoad.improved-water.init", "# Owned by Dwarf Fortress Launcher.\noverlay disable flowing_waves.waves\n"),
+    ] {
+        let path = Path::new(path);
+        if fs::read_to_string(path).ok().as_deref() == Some(contents) {
+            continue;
+        }
+        fs::create_dir_all(path.parent().unwrap())?;
+        let temporary = path.with_extension("new");
+        fs::write(&temporary, contents)?;
+        fs::rename(temporary, path)?;
+    }
+    Ok(())
+}
+
 fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsString>) -> io::Result<i32> {
     let mut report = File::create(run.join("game.txt"))?;
     writeln!(report, "Executable: {program:?}")?;
     writeln!(report, "LD_PRELOAD: {:?}", env::var_os("LD_PRELOAD"))?;
 
+    if Path::new("dfhack-config").is_dir() {
+        if let Err(error) = install_linux_shims() {
+            writeln!(report, "Linux mod shims unavailable: {error}")?;
+        }
+    }
     let oom_before = oom_kills();
     let mut command = Command::new(program);
     command.args(args);
