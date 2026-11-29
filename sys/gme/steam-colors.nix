@@ -1,10 +1,10 @@
-{ pkgs, user, ... }:
+{ config, lib, pkgs, user, ... }:
 let
   python = pkgs.python3.withPackages (ps: [ ps.aiohttp ps.dbus-next ]);
   bridge = pkgs.writeShellScript "steam-system-colors" ''
     exec ${python}/bin/python3 ${./steam-colors/bridge.py} --css ${./steam-colors/theme.css} "$@"
   '';
-in {
+in lib.mkIf (config.gme.steamTheme == "decky") {
   # Steam and Decky are top-only; book has no native Steam client.
   home-manager.users.${user}.systemd.user.services.steam-system-colors = {
     Unit = {

@@ -135,7 +135,7 @@ let
   state = "/var/lib/decky-loader";
   userHome = config.users.users.${user}.home;
 in
-{
+lib.mkIf (config.gme.steamTheme == "decky") {
   # top only: book has no native Steam client. Mutable copies let the user
   # change theme options or update plugins through Decky's own interface.
   systemd.services.decky-loader = {

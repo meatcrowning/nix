@@ -72,6 +72,14 @@
       flake = false;
     };
 
+    # Steam client theming on top (sys/gme/steam.nix). Exact pin of the
+    # v3.6.3 package; nixpkgs-bun stays upstream's because the bun FOD hash
+    # depends on that exact bun.
+    millennium = {
+      url = "github:SteamClientHomebrew/Millennium/6522c24e8bd3de41a7601ceb4e78a619930f1704?dir=packages/nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # Decrypts the in-repo Tavily secret with top's SSH host key.
     agenix = {
       url = "github:ryantm/agenix";
