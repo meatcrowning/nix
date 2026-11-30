@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+export QT_QPA_PLATFORM=offscreen
+unset DISPLAY WAYLAND_DISPLAY QT_PLUGIN_PATH
+source "$root/tools/lib/session-guard.sh"
+sg_require_offscreen
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+export DF_UI_TEST_HOME="$scratch" DF_UI_TEST_ROOT="$root" DF_UI_TEST_PYTHON
+DF_UI_TEST_PYTHON=$(command -v python3)
+mkdir -p "$scratch/bin"
+cat > "$scratch/bin/df-launcher-saves" <<'HELPER'
+#!/bin/sh
+if [ "$1" = sync ]; then echo 'Saves synced.'; exit 0; fi
+exec "$DF_UI_TEST_PYTHON" -B "$DF_UI_TEST_ROOT/apps/df-launcher/saves.py" "$@"
+HELPER
+chmod 700 "$scratch/bin/df-launcher-saves"
+python3 -B - <<'PY'
+import json,os,struct,time,zlib
+from pathlib import Path
+root=Path(os.environ['DF_UI_TEST_HOME'])
+folder=root/'data/Bay 12 Games/Dwarf Fortress/save/region1'
+folder.mkdir(parents=True)
+def strings(values):
+    return struct.pack('<I',len(values))+b''.join(struct.pack('<H',len(v))+v for v in values)
+blob=strings([b'vanilla_creatures',b'example_mod'])
+blob+=struct.pack('<III',2,5317,10)+struct.pack('<III',2,5315,1)
+blob+=strings([b'data/vanilla/vanilla_creatures/',b'data/installed_mods/example_mod (10)/'])
+blob+=strings([b'Vanilla Creatures',b'Example Mod'])
+blob=zlib.compress(blob)
+world=folder/'world.sav'
+world.write_bytes(struct.pack('<III',3602,1,len(blob))+blob)
+seconds=int(time.time())-7200
+os.utime(world,(seconds,seconds))
+(folder/'.ulnl-origin').write_text(json.dumps({'host':'book','world_mtime_ms':seconds*1000,'world_size':world.stat().st_size}))
+defaults=root/'game/data/init'
+defaults.mkdir(parents=True)
+(defaults/'init_default.txt').write_text('[FPS_CAP:100]\n[SOUND:YES]\n')
+(defaults/'d_init_default.txt').write_text('[AUTOSAVE:SEMIANNUAL]\n')
+PY
+env HOME="$scratch" XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data" \
+    DF_STEAM_GAME_DIR="$scratch/game" PATH="$scratch/bin:$PATH" \
+    QT_QPA_PLATFORMTHEME= QT_STYLE_OVERRIDE=oxygen "$1"

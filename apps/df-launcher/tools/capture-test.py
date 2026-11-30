@@ -52,6 +52,9 @@ with tempfile.TemporaryDirectory(prefix="df-ambience-capture-") as temporary:
             assert "Activity observer unavailable:" in (run / "game.txt").read_text()
             assert "Linux mod shims unavailable:" in (run / "game.txt").read_text()
         else:
+            mute = work / "dfhack-config/scripts/mute-job-cancellation.lua"
+            assert mute.read_text() == (Path(__file__).parent.parent / "mute-job-cancellation.lua").read_text()
+            assert "mute-job-cancellation" in (work / "dfhack-config/init/onMapLoad.mute-job-cancellation.init").read_text()
             # Shims are independent of the ambience repair switch.
             source = Path(__file__).parent.parent / "shims/dwarf-talk-compatibility.lua"
             assert shim.read_text() == source.read_text()

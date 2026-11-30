@@ -1,4 +1,7 @@
 #include <QApplication>
+#include <QFileDialog>
+#include <QMessageBox>
+#include "options.h"
 #include <QCheckBox>
 #include <QSysInfo>
 #include <QMainWindow>
@@ -209,14 +212,25 @@ int main(int argc, char **argv)
     saveLayout->setContentsMargins(0, 0, 0, 0);
     auto *saves = new QTreeWidget;
     saves->setStyle(paneStyle);
-    saves->setHeaderLabels({"Save", "Fortress", "Year", "Last saved", "File size", "Computer"});
+    saves->setHeaderLabels({"Save", "Fortress", "Year", "Last saved", "File size", " "});
     saves->setAlternatingRowColors(true);
     saves->setUniformRowHeights(true);
     saves->header()->setStretchLastSection(false);
     saves->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     saves->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     saves->setAccessibleName("Saved games");
-    saveLayout->addWidget(saves);
+    auto *saveSplit = new QSplitter(Qt::Horizontal);
+    saveSplit->addWidget(saves);
+    auto *saveMods = new QListWidget;
+    saveMods->setStyle(paneStyle);
+    saveMods->setAccessibleName("Enabled mods for selected save");
+    saveMods->setToolTip("Enabled modules in the selected save, including vanilla content.");
+    saveSplit->addWidget(saveMods);
+    saveSplit->setStretchFactor(0, 3);
+    saveSplit->setStretchFactor(1, 1);
+    saveSplit->setChildrenCollapsible(false);
+    saveSplit->restoreState(settings.value("saveSplitter").toByteArray());
+    saveLayout->addWidget(saveSplit);
 
     auto *modPane = new QWidget;
     auto *modLayout = new QVBoxLayout(modPane);
@@ -265,7 +279,9 @@ int main(int argc, char **argv)
     split->setStretchFactor(1, 1);
     const int savesTab = tabs->addTab(savePane, "&Saves");
     const int worldTab = tabs->addTab(split, "&World Gen");
-    tabs->setCurrentIndex(settings.value("tab", savesTab).toInt() == worldTab ? worldTab : savesTab);
+    auto *gameOptions = new GameOptions(check);
+    const int optionsTab = tabs->addTab(gameOptions, "&Game options");
+    tabs->setCurrentIndex(qBound(savesTab, settings.value("tab", savesTab).toInt(), optionsTab));
     tabs->setStyle(paneStyle);
     sections->addWidget(tabs);
     layout->addWidget(sections, 1);
@@ -454,10 +470,13 @@ int main(int argc, char **argv)
     QHash<QString, qint64> offsets;
     bool running = false;
     bool syncing = false;
+    bool managing = false;
+    auto *manager = new QProcess(&window);
     auto *sync = new QProcess(&window);
     auto *saveTools = window.menuBar()->addMenu("&Saves");
     auto *syncNow = saveTools->addAction("Sync now");
     auto *openSaves = saveTools->addAction("Open saves folder");
+    auto *restore = saveTools->addAction("Restore deleted save…");
     auto *syncStatus = new QLabel;
     syncStatus->setTextFormat(Qt::PlainText);
     syncStatus->setWordWrap(true);
@@ -465,14 +484,17 @@ int main(int argc, char **argv)
     bool killRequested = false;
     const auto updateButtons = [&] {
         const bool onWorldTab = tabs->currentIndex() == worldTab;
+        const bool busy = running || syncing || managing;
+        gameOptions->setGameBusy(busy);
         launch->setVisible(onWorldTab);
         generate->setVisible(onWorldTab);
-        load->setVisible(!onWorldTab);
-        steam->setEnabled(!running && !syncing);
-        syncNow->setEnabled(!running && !syncing);
-        launch->setEnabled(!running && !syncing);
-        generate->setEnabled(!running && !syncing);
-        load->setEnabled(!running && !syncing && !saveName(saves->currentItem()).isEmpty());
+        load->setVisible(tabs->currentIndex() == savesTab);
+        steam->setEnabled(!busy);
+        syncNow->setEnabled(!busy);
+        restore->setEnabled(!busy);
+        launch->setEnabled(!busy);
+        generate->setEnabled(!busy);
+        load->setEnabled(!busy && !saveName(saves->currentItem()).isEmpty());
         open->setEnabled(!runPath.isEmpty());
         kill->setEnabled(running && !killRequested);
     };
@@ -506,7 +528,7 @@ int main(int argc, char **argv)
     bool pendingLaunch = false;
     bool launchAfterSync = false;
     const auto beginSync = [&] {
-        if (syncing || running)
+        if (syncing || running || managing)
             return;
         syncing = true;
         syncStatus->setText("Syncing saves…");
@@ -514,6 +536,8 @@ int main(int argc, char **argv)
         sync->start("df-launcher-saves", {"sync"});
     };
     const auto startGame = [&](const QString &save, bool generateWorld = false) {
+        if (running || managing)
+            return;
         if (!launchAfterSync) {
             pendingSave = save;
             pendingWorld = generateWorld;
@@ -679,7 +703,7 @@ int main(int argc, char **argv)
                     computer = host;
             }
             if (computer == "book")
-                computer = "air (book)";
+                computer = "air";
             auto *item = new QTreeWidgetItem(group, {
                 name, details.fortress,
                 details.world.isEmpty() ? QString() : QString::number(details.year),
@@ -730,6 +754,167 @@ int main(int argc, char **argv)
         if (error == QProcess::FailedToStart)
             syncFinished();
     });
+    gameOptions->onBusy = [&](bool busy) {
+        managing = busy;
+        updateButtons();
+    };
+    const auto manageSave = [&](const QStringList &arguments) {
+        if (running || syncing || managing) {
+            syncStatus->setText("Wait for the game or current save operation to finish.");
+            return;
+        }
+        managing = true;
+        syncStatus->setText("Updating saves…");
+        updateButtons();
+        manager->start("df-launcher-saves", arguments);
+    };
+    QObject::connect(manager, &QProcess::finished, &window, [&] {
+        managing = false;
+        syncStatus->setText(QString::fromUtf8(manager->readAllStandardOutput() + manager->readAllStandardError()).trimmed());
+        refreshSaves();
+        updateButtons();
+    });
+    QObject::connect(manager, &QProcess::errorOccurred, &window, [&](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            managing = false;
+            syncStatus->setText("The save-management helper could not start.");
+            updateButtons();
+        }
+    });
+
+    auto *columns = window.menuBar()->addMenu("&Columns");
+    const QStringList columnNames{"Save", "Fortress", "Year", "Last saved", "File size", "Computer"};
+    for (int index = 0; index < columnNames.size(); ++index) {
+        auto *action = columns->addAction(columnNames[index]);
+        action->setCheckable(true);
+        action->setChecked(settings.value("columns/" + QString::number(index), true).toBool());
+        saves->setColumnHidden(index, !action->isChecked());
+        QObject::connect(action, &QAction::toggled, &window, [&, index](bool visible) {
+            saves->setColumnHidden(index, !visible);
+            settings.setValue("columns/" + QString::number(index), visible);
+        });
+    }
+    saves->header()->setContextMenuPolicy(Qt::CustomContextMenu);
+    QObject::connect(saves->header(), &QWidget::customContextMenuRequested, &window, [&](const QPoint &point) {
+        columns->popup(saves->header()->mapToGlobal(point));
+    });
+    auto *collapse = saveTools->addAction("Collapse all");
+    auto *expand = saveTools->addAction("Expand all");
+    QObject::connect(collapse, &QAction::triggered, saves, &QTreeWidget::collapseAll);
+    QObject::connect(expand, &QAction::triggered, saves, &QTreeWidget::expandAll);
+    auto *openBackup = saveTools->addAction("Open backups");
+    QObject::connect(openBackup, &QAction::triggered, &window, [&] {
+        const auto path = QDir::homePath() + "/.local/state/df-launcher/backups";
+        QDir().mkpath(path);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    });
+    QObject::connect(restore, &QAction::triggered, &window, [&] {
+        if (running || syncing || managing)
+            return;
+        const auto folder = QFileDialog::getExistingDirectory(&window, "Choose the deleted save folder containing world.sav",
+            QDir::homePath() + "/.local/state/df-launcher/trash");
+        if (!folder.isEmpty())
+            manageSave({"restore", folder});
+    });
+    saves->setContextMenuPolicy(Qt::CustomContextMenu);
+    QObject::connect(saves, &QWidget::customContextMenuRequested, &window, [&](const QPoint &point) {
+        auto *item = saves->itemAt(point);
+        if (item)
+            saves->setCurrentItem(item);
+        const auto name = saveName(item);
+        auto *menu = new QMenu(&window);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        const bool editable = !name.isEmpty() && !running && !syncing && !managing;
+        auto *play = menu->addAction("Launch save");
+        play->setEnabled(editable);
+        QObject::connect(play, &QAction::triggered, &window, [&, name] { startGame(name); });
+        auto *folder = menu->addAction("Open save folder");
+        folder->setEnabled(!name.isEmpty());
+        QObject::connect(folder, &QAction::triggered, &window, [&, name] {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(saveDirectory().filePath(name)));
+        });
+        auto *backup = menu->addAction("Back up save");
+        backup->setEnabled(editable);
+        QObject::connect(backup, &QAction::triggered, &window, [&, name] { manageSave({"backup", name}); });
+        auto *rename = menu->addAction("Rename save folder…");
+        rename->setEnabled(editable);
+        QObject::connect(rename, &QAction::triggered, &window, [&, name] {
+            bool accepted;
+            const auto value = QInputDialog::getText(&window, "Rename save folder", "Folder name", QLineEdit::Normal, name, &accepted);
+            if (accepted && value != name)
+                manageSave({"rename", name, value});
+        });
+        auto *remove = menu->addAction("Delete save…");
+        remove->setEnabled(editable);
+        QObject::connect(remove, &QAction::triggered, &window, [&, name] {
+            auto *dialog = new QMessageBox(QMessageBox::Warning, "Delete save",
+                "Move " + name + " to local trash? Sync will not restore this version automatically. You can restore it from the Saves menu.",
+                QMessageBox::Yes | QMessageBox::Cancel, &window);
+            dialog->setTextFormat(Qt::PlainText);
+            dialog->setOption(QMessageBox::Option::DontUseNativeDialog);
+            dialog->setDefaultButton(QMessageBox::Cancel);
+            dialog->setAttribute(Qt::WA_DeleteOnClose);
+            QObject::connect(dialog, &QMessageBox::finished, &window, [&, name](int result) {
+                if (result == QMessageBox::Yes)
+                    manageSave({"delete", name});
+            });
+            dialog->open();
+        });
+        menu->addSeparator();
+        menu->addAction(syncNow);
+        menu->addAction(collapse);
+        menu->addAction(expand);
+        menu->addAction(restore);
+        menu->addMenu(columns);
+        menu->popup(saves->viewport()->mapToGlobal(point));
+    });
+
+    auto *inspector = new QProcess(&window);
+    QString requestedInspection;
+    QString activeInspection;
+    std::function<void()> inspectSave;
+    inspectSave = [&] {
+        if (check)
+            return;
+        requestedInspection = saveName(saves->currentItem());
+        if (inspector->state() != QProcess::NotRunning) {
+            if (requestedInspection != activeInspection)
+                inspector->kill();
+            return;
+        }
+        activeInspection = requestedInspection;
+        saveMods->clear();
+        if (activeInspection.isEmpty())
+            return;
+        saveMods->addItem("Reading enabled mods…");
+        inspector->start("df-launcher-saves", {"inspect", activeInspection});
+    };
+    QObject::connect(inspector, &QProcess::finished, &window, [&](int code) {
+        const auto output = inspector->readAllStandardOutput();
+        const auto error = inspector->readAllStandardError();
+        if (activeInspection != requestedInspection) {
+            inspectSave();
+            return;
+        }
+        saveMods->clear();
+        if (code != 0) {
+            saveMods->addItem(QString::fromUtf8(error).trimmed());
+            return;
+        }
+        for (const auto &value : QJsonDocument::fromJson(output).array()) {
+            const auto mod = value.toObject();
+            auto *item = new QListWidgetItem(mod.value("name").toString()
+                + (mod.value("vanilla").toBool() ? " (vanilla)" : ""), saveMods);
+            item->setToolTip(mod.value("id").toString() + " · version " + QString::number(mod.value("version").toInt()));
+        }
+    });
+    QObject::connect(inspector, &QProcess::errorOccurred, &window, [&](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            saveMods->clear();
+            saveMods->addItem("The mod-inspection helper could not start.");
+        }
+    });
+    QObject::connect(saves, &QTreeWidget::currentItemChanged, &window, inspectSave);
     QTimer syncTimer;
     QObject::connect(&syncTimer, &QTimer::timeout, &window, beginSync);
     syncTimer.start(300000);
@@ -748,6 +933,7 @@ int main(int argc, char **argv)
     updateButtons();
     if (check)
         return 0;
+    inspectSave();
     QTimer::singleShot(0, &window, beginSync);
     window.resize(1000, 620);
     window.restoreGeometry(settings.value("geometry").toByteArray());
@@ -755,6 +941,7 @@ int main(int argc, char **argv)
         settings.setValue("geometry", window.saveGeometry());
         settings.setValue("worldSplitter", split->saveState());
         settings.setValue("sections", sections->saveState());
+        settings.setValue("saveSplitter", saveSplit->saveState());
     });
     window.show();
     return app.exec();

@@ -4,8 +4,10 @@ Native Qt Widgets application, packaged by `home/prog/df-launcher.nix`.
 C++/Rust changes require a rebuild; `saves.py` runs live source on both hosts.
 Use native desktop font sizes for diagnostics. Content panes have no redundant
 Saved games, Mods for new worlds, or Launch log headings. Last saved is a live
-relative time; its tooltip holds the absolute timestamp. Computer identifies the
-source host from `.ulnl-origin`, falling back to the local host for untagged saves.
+relative time; its tooltip holds the absolute timestamp. The unlabelled host
+column displays only `top` or `air`, using `.ulnl-origin` and falling back to the
+local host for untagged saves. Column visibility persists and is controlled by
+the Columns menu or header context menu.
 
 The Steam overlay checkbox defaults off and persists. Enabled launches use
 `steam -silent -applaunch 975370`; Steam must own the game process for presence
@@ -23,15 +25,33 @@ Save sync exchanges complete saves over batch-mode SSH between `top` and
 `book` (flake host `air`). Both hosts need the packaged `df-launcher-saves`
 helper. Sync runs before launch, after exit, every five minutes while ULNL is
 open, and from the user timer while ULNL is closed. Offline failures preserve
-local play. The Saves menu exposes manual sync and the save directory.
+local play. Save context menus expose launch, folder, backup, rename, local
+trash, collapse/expand, sync, restore, and column controls. Mutations share the
+save lock and reject a running game. Delete moves a local copy into
+`~/.local/state/df-launcher/trash`; ignored content hashes are advertised as
+known so sync cannot re-import it. Restore clears that local exclusion. Peer
+copies are retained. Backups live beside trash, outside the synchronized tree.
+
+The right save pane reads actual enabled module vectors, including vanilla,
+through `manage.py`. Only supported compressed save versions and validated
+parallel vectors are accepted; missing/unknown metadata is reported honestly.
+Inspection runs in a separate process and cancels stale selection requests.
+Game options also use `manage.py`: expose supported keys from the current/default
+init files, apply only changed controls, preserve unrelated preferences, and
+back up files before replacement. Options apply on the next game launch.
+
+`mute-job-cancellation.lua` removes only CANCEL_JOB from Audible Alerts' JOB_CANCEL
+sound mappings. Capture installs it and its on-map-load init independently of
+the ambience switch on both hosts. Keep cancellation announcements and other
+sound mappings intact.
 
 `saves.py` owns portable/nonportable save detection, content manifests, and
 safe staged imports. `.ulnl-origin` records host, content digest and world.sav
 mtime/size; exclude it from content hashes. Changed content acquires the local
 host as its origin. The `ulnl-saves-v2:` manifest prefix prevents exchanges with
 older helpers that count origin metadata as save content. Transfer only missing
-content hashes. Never delete saves
-or overwrite differing content: import a conflicting copy with a source/hash
+content hashes. Background sync never deletes saves
+or overwrites differing content: import a conflicting copy with a source/hash
 suffix. Identical content is deduplicated across directory names. Exclude
 `current`, links, and special files. Preserve world.sav timestamps so the newest
 progress sorts first. This preserves versions; it does not merge game data.
@@ -39,7 +59,7 @@ The shared `~/.local/state/df-launcher/saves.lock` excludes game and sync;
 process detection also skips games launched outside ULNL. Do not pass the lock
 descriptor to the background Steam client.
 
-Verify with `tools/saves-test.py`, `tools/capture-test.py CAPTURE_BINARY`, and
+Verify with `tools/manage-test.py`, `tools/saves-test.py`, `tools/capture-test.py CAPTURE_BINARY`, and
 `tools/steam-launch-test.py CAPTURE_BINARY GENERATED_DIRECT_GAME_SCRIPT`. The
 last harness replaces Steam with a scratch executable and refuses to run if
 that replacement fails.
@@ -47,3 +67,7 @@ For the GUI's `--check`, use the root offscreen guard, scratch HOME/config/game,
 clear inherited Qt plugin paths/platform theme, and select Oxygen explicitly.
 Never launch Steam
 or DF during automated verification or relaunch the user's launcher.
+
+`tools/ui-test.cpp` includes the actual app; `tools/ui-test.sh UI_TEST_BINARY`
+runs its menu, column, mod-pane and options assertions offscreen with a scratch
+home and a stubbed sync command. Never run this harness without that wrapper.

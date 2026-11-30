@@ -1,5 +1,8 @@
 """Exchange complete saves over SSH; differing saves always become separate copies."""
 import fcntl
+from datetime import datetime, timezone
+import uuid
+import zlib
 import hashlib
 import io
 import json
@@ -98,7 +101,7 @@ def receive(root, stream, source):
                     os.utime(target, (member.mtime, member.mtime))
                 else:
                     raise RuntimeError('Save archive contains a link or special file.')
-        known = {digest(folder) for folder in folders(root)}
+        known = {digest(folder) for folder in folders(root)} | ignored()
         count = 0
         for folder in folders(staging):
             identity = digest(folder)
@@ -115,8 +118,51 @@ def receive(root, stream, source):
         return count
 
 
+def ignored():
+    path = Path.home() / '.local/state/df-launcher/ignored-saves.json'
+    return set(json.loads(path.read_text())) if path.exists() else set()
+
+
+def set_ignored(values):
+    path = Path.home() / '.local/state/df-launcher/ignored-saves.json'
+    pending = path.with_suffix('.pending')
+    pending.write_text(json.dumps(sorted(values)))
+    pending.replace(path)
+
+
+def selected(root, name):
+    if not name or name in ('.', '..', 'current') or Path(name).name != name:
+        raise RuntimeError('Invalid save name.')
+    path = root / name
+    if path.is_symlink() or not (path / 'world.sav').is_file():
+        raise RuntimeError('Save is unavailable.')
+    return path
+
+
+def game_root():
+    return Path(os.environ.get('DF_STEAM_GAME_DIR', Path.home() / '.local/share/Steam/steamapps/common/Dwarf Fortress'))
+
+
+def game_running():
+    # Games launched from Steam do not hold ULNL's lock.
+    for process in Path('/proc').glob('[0-9]*/comm'):
+        try:
+            if process.read_text().strip() == 'dwarfort':
+                return True
+        except (FileNotFoundError, PermissionError, ProcessLookupError):
+            pass
+    return False
+
+
 def main():
     action = sys.argv[1]
+    from manage import mod_list, option_list, apply_options
+    if action == 'inspect':
+        print(json.dumps(mod_list(selected(save_root(), sys.argv[2]) / 'world.sav')))
+        return
+    if action == 'options-list':
+        print(json.dumps(option_list(game_root())))
+        return
     host = socket.gethostname().split('.')[0]
     peer = 'book' if host == 'top' else 'top'
     state = Path.home() / '.local/state/df-launcher'
@@ -126,16 +172,49 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError('DF or save sync is running; sync postponed.') from None
-        # Also protect games launched from Steam, outside ULNL's lock.
-        for process in Path('/proc').glob('[0-9]*/comm'):
-            try:
-                if process.read_text().strip() == 'dwarfort':
-                    raise RuntimeError('Dwarf Fortress is running; sync postponed.')
-            except (FileNotFoundError, PermissionError, ProcessLookupError):
-                pass
+        if game_running():
+            raise RuntimeError('Dwarf Fortress is running; operation postponed.')
         root = save_root()
-        if action == 'manifest':
-            print('ulnl-saves-v2:' + ','.join(digest(folder) for folder in folders(root)))
+        if action == 'delete':
+            path = selected(root, sys.argv[2])
+            identity = digest(path)
+            values = ignored()
+            values.add(identity)
+            set_ignored(values)
+            target = state / 'trash' / (datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:8])
+            target.mkdir(parents=True)
+            path.rename(target / path.name)
+            print('Save moved to local trash. Sync will not restore this version automatically.')
+        elif action == 'rename':
+            path = selected(root, sys.argv[2])
+            name = sys.argv[3].strip()
+            if not name or Path(name).name != name or name in ('.', '..', 'current') or (root / name).exists():
+                raise RuntimeError('Choose an unused save folder name.')
+            path.rename(root / name)
+            print('Save renamed.')
+        elif action == 'backup':
+            path = selected(root, sys.argv[2])
+            target = state / 'backups' / (datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:8])
+            shutil.copytree(path, target / path.name, symlinks=True)
+            print('Save backed up.')
+        elif action == 'restore':
+            path = Path(sys.argv[2]).resolve()
+            trash = (state / 'trash').resolve()
+            if path.parent.parent != trash or not (path / 'world.sav').is_file():
+                raise RuntimeError('Choose a save folder inside ULNL trash.')
+            if (root / path.name).exists():
+                raise RuntimeError('A save with this name already exists; rename it before restoring.')
+            identity = digest(path)
+            path.rename(root / path.name)
+            values = ignored()
+            values.discard(identity)
+            set_ignored(values)
+            print('Save restored.')
+        elif action == 'options':
+            apply_options(game_root(), json.load(sys.stdin), state / 'backups' / ('prefs-' + uuid.uuid4().hex))
+            print('Game options saved. They apply on the next game launch.')
+        elif action == 'manifest':
+            print('ulnl-saves-v2:' + ','.join(sorted({digest(folder) for folder in folders(root)} | ignored())))
         elif action == 'export':
             export(root, sys.stdout.buffer, sys.argv[2].split(',') if len(sys.argv) > 2 else ())
         elif action == 'receive':
@@ -154,7 +233,7 @@ def main():
             if any(len(value) != 64 or any(c not in '0123456789abcdef' for c in value)
                    for value in remote_known if value):
                 raise RuntimeError('Invalid remote save manifest.')
-            local_known = ','.join(digest(folder) for folder in folders(root))
+            local_known = ','.join(sorted({digest(folder) for folder in folders(root)} | ignored()))
             with tempfile.TemporaryFile() as incoming, tempfile.TemporaryFile() as errors:
                 command = [*ssh, 'export'] + ([local_known] if local_known else [])
                 subprocess.run(command, stdout=incoming, stderr=errors, check=True, timeout=300)
@@ -165,7 +244,8 @@ def main():
                 outgoing.seek(0)
                 subprocess.run([*ssh, 'receive'], stdin=outgoing, stdout=subprocess.DEVNULL,
                                stderr=errors, check=True, timeout=300)
-            print(f'Saves synced with {peer}; {count} received. Differing copies are kept separately.')
+            display_peer = 'air' if peer == 'book' else 'top'
+            print(f'Saves synced with {display_peer}; {count} received.')
         else:
             raise RuntimeError('Unknown save action.')
 
@@ -173,8 +253,13 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, RuntimeError, subprocess.SubprocessError, tarfile.TarError) as error:
+    except (OSError, RuntimeError, ValueError, zlib.error, subprocess.SubprocessError, tarfile.TarError) as error:
         detail = ('Other host is offline, busy, or needs ULNL updated.'
                   if isinstance(error, subprocess.SubprocessError) else str(error))
-        print(f'Save sync unavailable; local saves preserved. {detail}', file=sys.stderr)
+        action = sys.argv[1] if len(sys.argv) > 1 else ''
+        label = {'options': 'Could not save game options', 'options-list': 'Could not read game options',
+                 'inspect': 'Could not read enabled mods'}.get(action,
+                 'Save sync unavailable; local saves preserved' if action in ('sync', 'export', 'receive', 'manifest')
+                 else 'Could not update saves')
+        print(f'{label}. {detail}', file=sys.stderr)
         sys.exit(1)

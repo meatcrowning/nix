@@ -102,6 +102,12 @@ fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsStri
             writeln!(report, "Linux mod shims unavailable: {error}")?;
         }
     }
+    let mute = install_launcher_script("mute-job-cancellation", include_str!("mute-job-cancellation.lua"))
+        .and_then(|_| fs::write("dfhack-config/init/onMapLoad.mute-job-cancellation.init",
+                               "# Owned by ULNL.\nmute-job-cancellation\n"));
+    if let Err(error) = mute {
+        writeln!(report, "Job-cancellation mute unavailable: {error}")?;
+    }
     let oom_before = oom_kills();
     let mut command = Command::new(program);
     command.args(args);
