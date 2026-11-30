@@ -2,7 +2,9 @@
 
 Native Qt Widgets application, packaged by `home/prog/df-launcher.nix`.
 C++/Rust changes require a rebuild; `saves.py` runs live source on both hosts.
-Use native desktop font sizes for diagnostics. Content panes have no redundant
+Use native desktop font sizes for diagnostics. The application-wide PaneStyle
+removes focus paint flags and focus rectangles while preserving native control
+types, selection, hover feedback, and keyboard focus policies. Content panes have no redundant
 Saved games, Mods for new worlds, or Launch log headings. Last saved is a live
 relative time; its tooltip holds the absolute timestamp. The unlabelled host
 column displays only `top` or `air`, using `.ulnl-origin` and falling back to the
@@ -39,7 +41,8 @@ parallel vectors are accepted; missing/unknown metadata is reported honestly.
 Inspection runs in a separate process and cancels stale selection requests.
 World rows are selectable and show a summary of the world and fortress/save
 entries present locally; do not invent information about unindexed forts.
-Each tab's right pane has a Workshop button tied to its selected mod. Resolve
+One shared Workshop button sits in the bottom launch row, immediately left of
+the Steam overlay checkbox, and follows the active tab's mod selection. Resolve
 numeric STEAM_FILE_ID metadata (or the Workshop directory ID), prefer the
 matching saved version, and disable links when there is no page. Game options
 list all locally installed modules, including vanilla, separately from new-world

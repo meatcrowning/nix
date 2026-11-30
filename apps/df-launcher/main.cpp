@@ -59,26 +59,61 @@
 namespace {
 
 class PaneStyle : public QProxyStyle {
+    template <typename Option, typename Draw>
+    static bool withoutFocus(const QStyleOption *option, const Draw &draw) {
+        if (const auto *typed = qstyleoption_cast<const Option *>(option)) {
+            auto copy = *typed;
+            copy.state &= ~State_HasFocus;
+            draw(&copy);
+            return true;
+        }
+        return false;
+    }
+    template <typename Draw>
+    static void paint(const QStyleOption *option, const Draw &draw) {
+        // Preserve each option's complete type; slicing breaks native controls.
+        if (withoutFocus<QStyleOptionFrame>(option, draw)
+            || withoutFocus<QStyleOptionButton>(option, draw)
+            || withoutFocus<QStyleOptionViewItem>(option, draw)
+            || withoutFocus<QStyleOptionTab>(option, draw)
+            || withoutFocus<QStyleOptionComboBox>(option, draw)
+            || withoutFocus<QStyleOptionSpinBox>(option, draw)
+            || withoutFocus<QStyleOptionSlider>(option, draw)
+            || withoutFocus<QStyleOptionToolButton>(option, draw)
+            || withoutFocus<QStyleOptionGroupBox>(option, draw)
+            || withoutFocus<QStyleOptionHeader>(option, draw)
+            || withoutFocus<QStyleOptionMenuItem>(option, draw)
+            || withoutFocus<QStyleOptionTabWidgetFrame>(option, draw)
+            || withoutFocus<QStyleOptionTabBarBase>(option, draw))
+            return;
+        if (option && option->type == QStyleOption::SO_Default) {
+            auto copy = *option;
+            copy.state &= ~State_HasFocus;
+            draw(&copy);
+        } else {
+            draw(option);
+        }
+    }
 public:
     using QProxyStyle::QProxyStyle;
     void drawPrimitive(PrimitiveElement element, const QStyleOption *option,
-                       QPainter *painter, const QWidget *widget) const override
-    {
+                       QPainter *painter, const QWidget *widget) const override {
         if (element != PE_FrameFocusRect)
-            QProxyStyle::drawPrimitive(element, option, painter, widget);
+            paint(option, [&](const QStyleOption *plain) {
+                QProxyStyle::drawPrimitive(element, plain, painter, widget);
+            });
     }
     void drawControl(ControlElement element, const QStyleOption *option,
-                     QPainter *painter, const QWidget *widget) const override
-    {
-        if (element == CE_ShapedFrame) {
-            if (const auto *frame = qstyleoption_cast<const QStyleOptionFrame *>(option)) {
-                auto plainFrame = *frame;
-                plainFrame.state &= ~State_HasFocus;
-                QProxyStyle::drawControl(element, &plainFrame, painter, widget);
-                return;
-            }
-        }
-        QProxyStyle::drawControl(element, option, painter, widget);
+                     QPainter *painter, const QWidget *widget) const override {
+        paint(option, [&](const QStyleOption *plain) {
+            QProxyStyle::drawControl(element, plain, painter, widget);
+        });
+    }
+    void drawComplexControl(ComplexControl element, const QStyleOptionComplex *option,
+                            QPainter *painter, const QWidget *widget) const override {
+        paint(option, [&](const QStyleOption *plain) {
+            QProxyStyle::drawComplexControl(element, static_cast<const QStyleOptionComplex *>(plain), painter, widget);
+        });
     }
 };
 
@@ -206,14 +241,16 @@ int main(int argc, char **argv)
     auto *layout = new QVBoxLayout(content);
     auto *sections = new QSplitter(Qt::Vertical);
     auto *tabs = new QTabWidget;
+    auto *workshop = new QPushButton("Open in Steam Workshop");
+    workshop->setObjectName("workshopButton");
+    workshop->setEnabled(false);
     auto *split = new QSplitter(Qt::Horizontal);
     auto *paneStyle = new PaneStyle(app.style()->name());
-    paneStyle->setParent(&window);
+    app.setStyle(paneStyle);
     auto *savePane = new QWidget;
     auto *saveLayout = new QVBoxLayout(savePane);
     saveLayout->setContentsMargins(0, 0, 0, 0);
     auto *saves = new QTreeWidget;
-    saves->setStyle(paneStyle);
     saves->setHeaderLabels({"Save", "Fortress", "Year", "Last saved", "File size", " "});
     saves->setAlternatingRowColors(true);
     saves->setUniformRowHeights(true);
@@ -231,7 +268,6 @@ int main(int argc, char **argv)
     auto *saveSplit = new QSplitter(Qt::Horizontal);
     saveSplit->addWidget(saves);
     auto *saveMods = new QListWidget;
-    saveMods->setStyle(paneStyle);
     saveMods->setAccessibleName("Enabled mods for selected save");
     saveMods->setToolTip("Enabled modules in the selected save, including vanilla content.");
     auto *saveDetail = new QStackedWidget;
@@ -244,9 +280,6 @@ int main(int argc, char **argv)
     auto *saveSideLayout = new QVBoxLayout(saveSide);
     saveSideLayout->setContentsMargins(0, 0, 0, 0);
     saveSideLayout->addWidget(saveDetail, 1);
-    auto *saveWorkshop = new QPushButton("Open in Steam Workshop");
-    saveWorkshop->setEnabled(false);
-    saveSideLayout->addWidget(saveWorkshop, 0, Qt::AlignRight);
     saveSplit->addWidget(saveSide);
     saveSplit->setStretchFactor(0, 3);
     saveSplit->setStretchFactor(1, 1);
@@ -258,12 +291,8 @@ int main(int argc, char **argv)
     auto *modLayout = new QVBoxLayout(modPane);
     modLayout->setContentsMargins(0, 0, 0, 0);
     auto *mods = new QListWidget;
-    mods->setStyle(paneStyle);
     mods->setAccessibleName("Mods for new worlds");
     modLayout->addWidget(mods, 1);
-    auto *worldWorkshop = new QPushButton("Open in Steam Workshop");
-    worldWorkshop->setEnabled(false);
-    modLayout->addWidget(worldWorkshop, 0, Qt::AlignRight);
     auto *worldForm = new QWidget;
     auto *form = new QFormLayout(worldForm);
     QMap<QString, QComboBox *> worldFields;
@@ -311,12 +340,8 @@ int main(int argc, char **argv)
     auto *installedLayout = new QVBoxLayout(installedSide);
     installedLayout->setContentsMargins(0, 0, 0, 0);
     auto *installedList = new QListWidget;
-    installedList->setStyle(paneStyle);
     installedList->setAccessibleName("All installed mods");
     installedLayout->addWidget(installedList, 1);
-    auto *optionsWorkshop = new QPushButton("Open in Steam Workshop");
-    optionsWorkshop->setEnabled(false);
-    installedLayout->addWidget(optionsWorkshop, 0, Qt::AlignRight);
     optionsSplit->addWidget(installedSide);
     optionsSplit->setChildrenCollapsible(false);
     optionsSplit->setStretchFactor(0, 2);
@@ -324,7 +349,6 @@ int main(int argc, char **argv)
     optionsSplit->restoreState(settings.value("optionsSplitter").toByteArray());
     const int optionsTab = tabs->addTab(optionsSplit, "&Game options");
     tabs->setCurrentIndex(qBound(savesTab, settings.value("tab", savesTab).toInt(), optionsTab));
-    tabs->setStyle(paneStyle);
     sections->addWidget(tabs);
     layout->addWidget(sections, 1);
     split->restoreState(settings.value("worldSplitter").toByteArray());
@@ -408,26 +432,33 @@ int main(int argc, char **argv)
         item->setData(Qt::UserRole + 1, workshopIds.value(it.key()));
         item->setToolTip(it.key());
     }
-    const auto wireWorkshop = [&](QListWidget *list, QPushButton *button) {
-        const auto update = [list, button] {
-            const auto *item = list->currentItem();
-            const auto id = item ? item->data(Qt::UserRole + 1).toString() : QString();
-            button->setEnabled(id.toULongLong() > 0);
-            button->setToolTip(id.toULongLong() > 0 ? "Open the selected mod's Steam Workshop page."
-                : "Select a mod with a Steam Workshop page. Vanilla modules have no Workshop page.");
-        };
-        QObject::connect(list, &QListWidget::currentItemChanged, &window, update);
-        QObject::connect(button, &QPushButton::clicked, &window, [list] {
-            const auto *item = list->currentItem();
-            const auto id = item ? item->data(Qt::UserRole + 1).toString() : QString();
-            if (id.toULongLong() > 0)
-                QDesktopServices::openUrl(QUrl("steam://url/CommunityFilePage/" + id));
-        });
-        update();
+    const auto selectedWorkshopId = [&] {
+        QListWidget *list = nullptr;
+        if (tabs->currentIndex() == savesTab && saveDetail->currentWidget() == saveMods)
+            list = saveMods;
+        else if (tabs->currentIndex() == worldTab)
+            list = mods;
+        else if (tabs->currentIndex() == optionsTab)
+            list = installedList;
+        const auto *item = list ? list->currentItem() : nullptr;
+        return item ? item->data(Qt::UserRole + 1).toString() : QString();
     };
-    wireWorkshop(saveMods, saveWorkshop);
-    wireWorkshop(mods, worldWorkshop);
-    wireWorkshop(installedList, optionsWorkshop);
+    const auto updateWorkshop = [&] {
+        const auto id = selectedWorkshopId();
+        workshop->setEnabled(id.toULongLong() > 0);
+        workshop->setToolTip(id.toULongLong() > 0 ? "Open the selected mod's Steam Workshop page."
+            : "Select a mod with a Steam Workshop page. Vanilla modules have no Workshop page.");
+    };
+    for (auto *list : {saveMods, mods, installedList})
+        QObject::connect(list, &QListWidget::currentItemChanged, &window, updateWorkshop);
+    QObject::connect(tabs, &QTabWidget::currentChanged, &window, updateWorkshop);
+    QObject::connect(saveDetail, &QStackedWidget::currentChanged, &window, updateWorkshop);
+    QObject::connect(workshop, &QPushButton::clicked, &window, [&] {
+        const auto id = selectedWorkshopId();
+        if (id.toULongLong() > 0)
+            QDesktopServices::openUrl(QUrl("steam://url/CommunityFilePage/" + id));
+    });
+    updateWorkshop();
     mods->setDragDropMode(QAbstractItemView::InternalMove);
     const auto dfhackPresets = [&] {
         QFile file(game + "/dfhack-config/mod-manager.json");
@@ -502,7 +533,6 @@ int main(int argc, char **argv)
 
 
     auto *log = new QPlainTextEdit;
-    log->setStyle(paneStyle);
     log->setReadOnly(true);
     log->setMaximumBlockCount(3000);
     auto logFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
@@ -536,6 +566,7 @@ int main(int argc, char **argv)
     QObject::connect(steam, &QCheckBox::toggled, &window, [&](bool enabled) {
         settings.setValue("steamOverlay", enabled);
     });
+    buttons->addWidget(workshop);
     buttons->addWidget(steam);
     buttons->addWidget(launch);
     buttons->addWidget(generate);

@@ -4,10 +4,29 @@
 #undef main
 #include <QAbstractButton>
 #include <QTextBrowser>
+#include <QCommonStyle>
 #include <thread>
 #include <cstdlib>
 #undef Q_ASSERT
 #define Q_ASSERT(condition) do { if (!(condition)) qFatal("UI check failed: %s", #condition); } while (false)
+
+class PaintRecorder : public QCommonStyle {
+public:
+    mutable QStyle::State lastState;
+    mutable int calls = 0;
+    void drawPrimitive(PrimitiveElement, const QStyleOption *option, QPainter *, const QWidget *) const override {
+        lastState = option->state;
+        ++calls;
+    }
+    void drawControl(ControlElement, const QStyleOption *option, QPainter *, const QWidget *) const override {
+        lastState = option->state;
+        ++calls;
+    }
+    void drawComplexControl(ComplexControl, const QStyleOptionComplex *option, QPainter *, const QWidget *) const override {
+        lastState = option->state;
+        ++calls;
+    }
+};
 
 class UrlCapture : public QTextBrowser {
     QVariant loadResource(int, const QUrl &) override { return QString(); }
@@ -70,24 +89,60 @@ int main(int argc, char **argv)
                 UrlCapture captured;
                 Q_ASSERT(captured.metaObject()->indexOfMethod("setSource(QUrl)") >= 0);
                 QDesktopServices::setUrlHandler("steam", &captured, "setSource");
+                auto *workshop = window->findChild<QPushButton *>("workshopButton");
+                Q_ASSERT(workshop);
+                int workshopButtons = 0;
+                for (auto *button : window->findChildren<QPushButton *>())
+                    if (button->text() == "Open in Steam Workshop") ++workshopButtons;
+                Q_ASSERT(workshopButtons == 1);
+                bool footerOrder = false;
+                for (auto *bar : window->findChildren<QHBoxLayout *>())
+                    for (auto *box : window->findChildren<QCheckBox *>())
+                        if (box->text() == "Steam overlay" && bar->indexOf(workshop) >= 0)
+                            footerOrder = bar->indexOf(box) == bar->indexOf(workshop) + 1;
+                Q_ASSERT(footerOrder);
+                auto *tabs = window->findChild<QTabWidget *>();
+                Q_ASSERT(tabs);
                 int workshopLinks = 0;
                 for (auto *list : window->findChildren<QListWidget *>()) {
+                    const auto name = list->accessibleName();
+                    const int tab = name == "Enabled mods for selected save" ? 0
+                        : name == "Mods for new worlds" ? 1 : name == "All installed mods" ? 2 : -1;
+                    if (tab < 0) continue;
+                    tabs->setCurrentIndex(tab);
                     for (int index = 0; index < list->count(); ++index) {
                         if (list->item(index)->data(Qt::UserRole).toString() != "example_mod")
                             continue;
                         list->setCurrentRow(index);
-                        auto *pane = list->parentWidget();
-                        if (qobject_cast<QStackedWidget *>(pane)) pane = pane->parentWidget();
-                        for (auto *button : pane->findChildren<QPushButton *>()) {
-                            if (button->text() != "Open in Steam Workshop") continue;
-                            Q_ASSERT(button->isEnabled());
-                            captured.setSource(QUrl("capture://reset/" + QString::number(workshopLinks)));
-                            button->click();
-                            Q_ASSERT(captured.source().toString() == "steam://url/CommunityFilePage/123456789");
-                            ++workshopLinks;
-                        }
+                        Q_ASSERT(workshop->isEnabled());
+                        captured.setSource(QUrl("capture://reset/" + QString::number(workshopLinks)));
+                        workshop->click();
+                        Q_ASSERT(captured.source().toString() == "steam://url/CommunityFilePage/123456789");
+                        ++workshopLinks;
                     }
                 }
+                tabs->setCurrentIndex(0);
+                Q_ASSERT(dynamic_cast<PaneStyle *>(qApp->style()));
+                for (auto *pane : window->findChildren<QAbstractScrollArea *>())
+                    Q_ASSERT(pane->style() == qApp->style());
+                Q_ASSERT(tree->focusPolicy() != Qt::NoFocus);
+                auto *record = new PaintRecorder;
+                PaneStyle focusStyle(record);
+                QStyleOptionFrame frame;
+                frame.state = QStyle::State_HasFocus | QStyle::State_Selected;
+                focusStyle.drawPrimitive(QStyle::PE_FrameLineEdit, &frame, nullptr, nullptr);
+                Q_ASSERT(!(record->lastState & QStyle::State_HasFocus));
+                Q_ASSERT(record->lastState & QStyle::State_Selected);
+                focusStyle.drawControl(QStyle::CE_ShapedFrame, &frame, nullptr, nullptr);
+                Q_ASSERT(!(record->lastState & QStyle::State_HasFocus));
+                QStyleOptionComboBox combo;
+                combo.state = QStyle::State_HasFocus | QStyle::State_Selected;
+                focusStyle.drawComplexControl(QStyle::CC_ComboBox, &combo, nullptr, nullptr);
+                Q_ASSERT(!(record->lastState & QStyle::State_HasFocus));
+                Q_ASSERT(record->lastState & QStyle::State_Selected);
+                Q_ASSERT(record->calls == 3);
+                focusStyle.drawPrimitive(QStyle::PE_FrameFocusRect, &frame, nullptr, nullptr);
+                Q_ASSERT(record->calls == 3);
                 QDesktopServices::unsetUrlHandler("steam");
                 Q_ASSERT(workshopLinks == 3);
                 auto *row = tree->topLevelItem(0)->child(0);
@@ -134,7 +189,7 @@ int main(int argc, char **argv)
                 Q_ASSERT(worldDetails);
                 poll->stop();
                 delete attempts;
-                puts("offscreen column persistence, world details, Workshop links, options and save menus passed");
+                puts("offscreen shared Workshop footer, focus painting, column persistence and save menus passed");
                 qApp->quit();
             });
             poll->start(50);
