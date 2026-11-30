@@ -41,7 +41,7 @@ time.sleep(30)
 ''')
     steam.chmod(0o755)
     script, count = re.subn(r'/nix/store/[^\s"/]+/bin/steam(?=\s)', str(steam), Path(sys.argv[2]).read_text())
-    assert count == 1, 'Failed to replace the Steam executable; refuse to run'
+    assert count == 2, 'Failed to replace both Steam executables; refuse to run'
     launcher = root / 'launch'
     launcher.write_text(script)
     environment = dict(os.environ, HOME=str(home), DF_STEAM_OVERLAY='1')

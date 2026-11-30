@@ -24,6 +24,13 @@ Preserve Steam's own overlay preload; strip it only in the explicitly direct,
 Steam-free branch. Book runs Steam inside its microVM with a guest D-Bus session.
 Steam may still require a login prompt when credentials are unavailable.
 
+DF copies Workshop downloads into its mods folder only beside a running Steam
+client. Before every launch `workshop.py` compares the installed items'
+`timeupdated` with Steam's public GetPublishedFileDetails API, lets a silent
+client download newer items (shutting down a client it started unless the
+overlay launch keeps it), and copies missing versions into `mods/<id> (<NUMERIC_VERSION>)`.
+Network, Steam and copy failures are reported and the launch continues.
+
 Save sync exchanges complete saves over batch-mode SSH between `top` and
 `book` (flake host `air`). Both hosts need the packaged `df-launcher-saves`
 helper. Sync runs before launch, after exit, every five minutes while ULNL is
@@ -71,7 +78,7 @@ The shared `~/.local/state/df-launcher/saves.lock` excludes game and sync;
 process detection also skips games launched outside ULNL. Do not pass the lock
 descriptor to the background Steam client.
 
-Verify with `tools/manage-test.py`, `tools/saves-test.py`, `tools/capture-test.py CAPTURE_BINARY`, and
+Verify with `tools/manage-test.py`, `tools/saves-test.py`, `tools/workshop-test.py`, `tools/capture-test.py CAPTURE_BINARY`, and
 `tools/steam-launch-test.py CAPTURE_BINARY GENERATED_DIRECT_GAME_SCRIPT`. The
 last harness replaces Steam with a scratch executable and refuses to run if
 that replacement fails.

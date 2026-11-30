@@ -42,6 +42,12 @@ let
     else
       set -- --direct-save "$1"
     fi
+    # DF installs Workshop updates only beside a running client; direct launches have none.
+    keep_steam=
+    [ "''${DF_STEAM_OVERLAY:-0}" = 1 ] && keep_steam=--keep-steam
+    ${pkgs.python3}/bin/python3 -I /home/lam/nix/apps/df-launcher/workshop.py \
+      --steam ${x86.steam}/bin/steam $keep_steam \
+      --log "''${DF_LAUNCHER_RUN_DIR:+$DF_LAUNCHER_RUN_DIR/steam-update.log}" 9>&- || true
     if [ "''${DF_STEAM_OVERLAY:-0}" = 1 ]; then
       # Steam must own the game process for playtime/presence and its overlay.
       # Arguments cross the already-running client's environment boundary.
