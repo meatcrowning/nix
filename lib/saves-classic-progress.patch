@@ -1,0 +1,211 @@
+diff --git a/native/main.cpp b/native/main.cpp
+index df1ed2f..fd5a8fd 100644
+--- a/native/main.cpp
++++ b/native/main.cpp
+@@ -3278,9 +3278,14 @@ private:
+     // Bring in posts that landed during an update without blanking the gallery:
+     // the new page replaces the old one in a single step, and only if it differs.
+     QElapsedTimer lastSoftReload;
+-    void softReload()
+-    {
+-        if (loading || (lastSoftReload.isValid() && lastSoftReload.elapsed() < 8000)) return;
++    bool softReloadRunning = false;
++    bool updateRefreshPending = false;
++    void softReload(bool fromUpdate = false)
++    {
++        if (loading || softReloadRunning ||
++            (!fromUpdate && lastSoftReload.isValid() && lastSoftReload.elapsed() < 8000)) return;
++        softReloadRunning = true;
++        if (fromUpdate) updateRefreshPending = false;
+         lastSoftReload.start();
+         const int serial = queryGeneration;
+         auto args = queryArgs();
+@@ -3288,14 +3293,20 @@ private:
+         args["limit"] = qMax(60, offset);
+         const bool account = !author.isEmpty();
+         auto watcher = new QFutureWatcher<QJsonObject>(this);
+-        connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher, serial] {
++        connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher, serial, fromUpdate] {
+             const auto result = watcher->result();
+             watcher->deleteLater();
++            softReloadRunning = false;
++            if (fromUpdate && (serial != queryGeneration || loading || !idleAtTop())) {
++                updateRefreshPending = true;
++                jobWatch.start();
++                return;
++            }
+             if (serial != queryGeneration || loading || result.contains("error")) return;
+             const auto items = result["items"].toArray();
+             bool same = items.size() == view->count();
+             for (int i = 0; same && i < items.size(); ++i)
+-                same = items[i].toObject()["uid"] == view->post(i)["uid"];
++                same = tagged(items[i].toObject()) == view->post(i);
+             if (same) return;
+             ++queryGeneration;
+             offset = 0;
+@@ -4682,7 +4693,7 @@ private:
+             jobBadge = new QLabel;
+             jobBadge->setForegroundRole(QPalette::PlaceholderText);
+             statusBar()->addPermanentWidget(jobBadge);
+-            jobWatch.setInterval(1500);
++            jobWatch.setInterval(750);
+             connect(&jobWatch, &QTimer::timeout, this, [this] { pollJob(); });
+         }
+         jobBadge->setText("Updating…");
+@@ -4696,11 +4707,19 @@ private:
+         QFile file(jobPidFile());
+         if (!file.open(QIODevice::ReadOnly)) return;
+         const auto pid = file.readAll().trimmed().toLongLong();
+-        if (alive(pid)) followJob(pid, QFileInfo(jobLog()).size());
++        if (alive(pid)) {
++            followJob(pid, QFileInfo(jobLog()).size());
++            updateRefreshPending = true;
++        }
+     }
+ 
+     void pollJob()
+     {
++        if (jobPid == 0) {
++            refreshUpdatedPosts();
++            if (!updateRefreshPending) jobWatch.stop();
++            return;
++        }
+         QFile log(jobLog());
+         if (log.open(QIODevice::ReadOnly) && log.size() > jobLogOffset) {
+             log.seek(jobLogOffset);
+@@ -4710,12 +4729,14 @@ private:
+             if (!lines.isEmpty()) jobBadge->setText("Updating: " + lines.last().trimmed().left(60));
+             if (text.contains("Indexed ")) {
+                 // Show what has landed so far, unless the user is scrolled down, hovering or reading a post.
+-                if (idleAtTop()) softReload();
+-                else statusBar()->showMessage("New posts are in. Press F5 to show them.", 8000);
++                updateRefreshPending = true;
++                if (!idleAtTop()) statusBar()->showMessage("New posts are in. Press F5 to show them.", 8000);
+             }
+         }
+-        if (alive(jobPid)) return;
+-        jobWatch.stop();
++        if (alive(jobPid)) {
++            refreshUpdatedPosts();
++            return;
++        }
+         jobPid = 0;
+         QFile::remove(jobPidFile());
+         jobBadge->hide();
+@@ -4724,8 +4745,13 @@ private:
+         statusBar()->showMessage(all.contains("failed") || all.contains("ERROR")
+                                      ? "Update finished with some errors (Library → Show update log)"
+                                      : "Update finished", 8000);
+-        lastSoftReload.invalidate();
+-        if (idleAtTop()) softReload();
++        updateRefreshPending = true;
++        refreshUpdatedPosts();
++    }
++
++    void refreshUpdatedPosts()
++    {
++        if (updateRefreshPending && idleAtTop()) softReload(true);
+     }
+ };
+ 
+diff --git a/src/archive.rs b/src/archive.rs
+index 26da9a8..25ec268 100644
+--- a/src/archive.rs
++++ b/src/archive.rs
+@@ -895,15 +895,15 @@ fn asset(data: &Path, source: &str, output: &str, preview: bool) -> Result<Optio
+ 
+ /// Rebuild a library's index, waiting for a rebuild already running to finish.
+ pub fn rebuild(data: &Path) -> Result<()> {
+-    anyhow::ensure!(rebuild_within(data, Duration::from_secs(600))?, "Another index rebuild is in progress");
++    anyhow::ensure!(rebuild_within(data, Duration::from_secs(600), true)?, "Another index rebuild is in progress");
+     Ok(())
+ }
+-/// Rebuild unless another rebuild holds the library; false when it was busy.
++/// Publish posts during a fetch without waiting for video preview encoding.
+ pub fn try_rebuild(data: &Path) -> Result<bool> {
+-    rebuild_within(data, Duration::from_secs(2))
++    rebuild_within(data, Duration::from_secs(2), false)
+ }
+ 
+-fn rebuild_within(data: &Path, wait: Duration) -> Result<bool> {
++fn rebuild_within(data: &Path, wait: Duration, encode_previews: bool) -> Result<bool> {
+     let data = data.to_path_buf();
+     fs::create_dir_all(data.join("_thumbs"))?;
+     fs::create_dir_all(data.join("_previews"))?;
+@@ -936,9 +936,15 @@ fn rebuild_within(data: &Path, wait: Duration) -> Result<bool> {
+     // post is its preview, slot 1 + i its i-th picture.
+     let keys: Vec<String> = posts.iter().map(|p| p.uid().replace(':', "-")).collect();
+     let mut jobs = Vec::new();
++    let mut made: HashMap<(usize, usize), Option<String>> = HashMap::new();
+     for (n, p) in posts.iter().enumerate() {
+         if let Some(m) = p.media.iter().find(|m| has_ext(Path::new(m), VIDEO)) {
+-            jobs.push((n, 0, m.clone(), format!("_previews/{}.mp4", keys[n]), true));
++            let preview = format!("_previews/{}.mp4", keys[n]);
++            if encode_previews {
++                jobs.push((n, 0, m.clone(), preview, true));
++            } else if data.join(&preview).is_file() {
++                made.insert((n, 0), Some(preview));
++            }
+         }
+         for (i, picture) in p.art.iter().enumerate() {
+             let suffix = if i == 0 { String::new() } else { format!("-{i}") };
+@@ -949,7 +955,6 @@ fn rebuild_within(data: &Path, wait: Duration) -> Result<bool> {
+     }
+     let workers = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, 6);
+     let next = std::sync::atomic::AtomicUsize::new(0);
+-    let mut made: HashMap<(usize, usize), Option<String>> = HashMap::new();
+     let results: Vec<Vec<_>> = std::thread::scope(|scope| {
+         let handles: Vec<_> = (0..workers)
+             .map(|_| {
+diff --git a/src/ingest.rs b/src/ingest.rs
+index e9e1577..fee8370 100644
+--- a/src/ingest.rs
++++ b/src/ingest.rs
+@@ -659,10 +659,10 @@ impl Publisher {
+         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+         let flag = stop.clone();
+         let data = data.to_path_buf();
++        let mut seen = records(&data);
+         let thread = std::thread::spawn(move || {
+-            let mut seen = records(&data);
+             while !flag.load(Ordering::Relaxed) {
+-                std::thread::sleep(std::time::Duration::from_millis(1500));
++                std::thread::sleep(std::time::Duration::from_millis(750));
+                 let now = records(&data);
+                 if now != seen {
+                     // A library another rebuild holds is retried on the next tick.
+diff --git a/src/lib.rs b/src/lib.rs
+index 3451196..9e482e2 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -156,6 +156,30 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn live_index_publishes_new_videos_and_reuses_cached_previews() {
++        let f = Fixture::new();
++        f.write("youtube/_posts/first.info.json", r#"{"id":"first","title":"First"}"#);
++        f.write("youtube/media/first.mp4", "video");
++        f.write("_previews/youtube-first.mp4", "cached preview");
++        assert!(archive::try_rebuild(&f.0.join("data")).unwrap());
++
++        let first = f.call(json!({"action":"query","source":"youtube"}));
++        assert_eq!(first["total"], 1);
++        assert_eq!(first["items"][0]["preview"], "_previews/youtube-first.mp4");
++
++        f.write("youtube/_posts/second.info.json", r#"{"id":"second","title":"Second"}"#);
++        f.write("youtube/media/second.mp4", "video");
++        assert!(archive::try_rebuild(&f.0.join("data")).unwrap());
++
++        let both = f.call(json!({"action":"query","source":"youtube"}));
++        assert_eq!(both["total"], 2);
++        let second = both["items"].as_array().unwrap().iter().find(|post| post["id"] == "second").unwrap();
++        assert!(second["preview"].is_null());
++        assert_eq!(second["media"][0], "youtube/media/second.mp4");
++        assert!(!f.0.join("data/_previews/youtube-second.mp4.failed").exists());
++    }
++
+     #[test]
+     fn recently_saved_keeps_dated_posts_first_and_undated_posts_in_save_order() {
+         let f = Fixture::new();
