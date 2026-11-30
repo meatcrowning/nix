@@ -69,7 +69,9 @@ local function advance()
             local world = target.world_header
             for i, entry in ipairs(title.savegame_header_world) do
                 local header = entry.world_header
-                if header.id1 == world.id1 and header.id2 == world.id2 then
+                -- Forked timelines retain the original world's IDs.
+                if header.id1 == world.id1 and header.id2 == world.id2
+                    and header.timeline_name == world.timeline_name then
                     world_index = i
                     break
                 end

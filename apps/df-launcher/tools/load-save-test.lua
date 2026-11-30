@@ -1,11 +1,11 @@
--- Mock title cards with a scroll offset clamped before the requested card.
+-- Mock forked timelines and title cards clamped before the requested card.
 local script = arg[1] or 'apps/df-launcher/load-save.lua'
 local environment = {DF_LAUNCHER_SAVE = 'wanted'}
 os.getenv = function(key) return environment[key] end
 local queue, messages = {}, {}
 local mode = {MAIN_MENU = 0, CONTINUE_ACTIVE_WORLD = 1, CONTINUE_ACTIVE = 2}
-local other = {full_path = '/saves/other', world_header = {id1 = 1, id2 = 1}}
-local target = {full_path = '/saves/wanted', world_header = {id1 = 2, id2 = 2}}
+local other = {full_path = '/saves/other', world_header = {id1 = 2, id2 = 2, timeline_name = ''}}
+local target = {full_path = '/saves/wanted', world_header = {id1 = 2, id2 = 2, timeline_name = 'fork'}}
 local title = {mode = 0, savegame_header = {other, target},
     savegame_header_world = {other, other, target},
     savegame_header_game = {other, other, {full_path = '/saves/wanted'}}}
@@ -49,4 +49,4 @@ for _ = 1, 12 do
 end
 assert(loading, table.concat(messages, '\n'))
 assert(messages[#messages] == 'Dwarf Fortress is loading wanted')
-print('Automatic save selection: clamped world/save cards passed')
+print('Automatic save selection: forked timelines and clamped world/save cards passed')
