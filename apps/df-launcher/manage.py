@@ -119,7 +119,9 @@ def option_list(game):
         values = re.findall(r'\[' + key + r':([^\]\r\n]+)\]', text)
         if values:
             result.append(dict(file=file, key=key, label=label, kind=kind, limits=limits, value=values[-1],
-                               help='Used when interface grid fitting is disabled.' if key == 'INTERFACE_SCALING_PERCENTAGE' else ''))
+                               help={'INTERFACE_SCALING_PERCENTAGE': 'Used when interface grid fitting is disabled.',
+                                     'POPULATION_CAP': 'Limits immigration. Births can continue above this cap.',
+                                     'STRICT_POPULATION_CAP': 'Also limits new pregnancies. Existing pregnancies and special arrivals can exceed it.'}.get(key, '')))
     return result
 
 

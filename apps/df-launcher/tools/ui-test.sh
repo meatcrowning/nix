@@ -24,7 +24,11 @@ folder=root/'data/Bay 12 Games/Dwarf Fortress/save/region1'
 folder.mkdir(parents=True)
 def strings(values):
     return struct.pack('<I',len(values))+b''.join(struct.pack('<H',len(v))+v for v in values)
-blob=strings([b'vanilla_creatures',b'example_mod'])
+def text(value):
+    return struct.pack('<H',len(value))+value
+blob=bytes(166)+text(b'Test Fortress')+text(b'Test native world')
+blob+=struct.pack('<i',250)+b'identity'+text(b'Test World')
+blob+=strings([b'vanilla_creatures',b'example_mod'])
 blob+=struct.pack('<III',2,5317,10)+struct.pack('<III',2,5315,1)
 blob+=strings([b'data/vanilla/vanilla_creatures/',b'data/installed_mods/example_mod (10)/'])
 blob+=strings([b'Vanilla Creatures',b'Example Mod'])
@@ -38,7 +42,14 @@ defaults=root/'game/data/init'
 defaults.mkdir(parents=True)
 (defaults/'init_default.txt').write_text('[FPS_CAP:100]\n[SOUND:YES]\n')
 (defaults/'d_init_default.txt').write_text('[AUTOSAVE:SEMIANNUAL]\n')
+for folder, data in [('data/vanilla/vanilla_creatures', '[ID:vanilla_creatures]\n[NAME:Vanilla Creatures]\n[NUMERIC_VERSION:5317]'),
+                     ('mods/example_mod', '[ID:example_mod]\n[NAME:Example Mod]\n[NUMERIC_VERSION:10]\n[STEAM_FILE_ID:123456789]')]:
+    info=root/'game'/folder/'info.txt'
+    info.parent.mkdir(parents=True,exist_ok=True)
+    info.write_text(data)
 PY
-env HOME="$scratch" XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data" \
+for pass in 1 2; do
+env DF_UI_TEST_PASS="$pass" HOME="$scratch" XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data" \
     DF_STEAM_GAME_DIR="$scratch/game" PATH="$scratch/bin:$PATH" \
     QT_QPA_PLATFORMTHEME= QT_STYLE_OVERRIDE=oxygen "$1"
+done

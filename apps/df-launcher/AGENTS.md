@@ -7,7 +7,8 @@ Saved games, Mods for new worlds, or Launch log headings. Last saved is a live
 relative time; its tooltip holds the absolute timestamp. The unlabelled host
 column displays only `top` or `air`, using `.ulnl-origin` and falling back to the
 local host for untagged saves. Column visibility persists and is controlled by
-the Columns menu or header context menu.
+the Columns menu or header context menu. Header sections use Interactive resizing
+and persist their widths in `saveColumns`; do not auto-size them on refresh.
 
 The Steam overlay checkbox defaults off and persists. Enabled launches use
 `steam -silent -applaunch 975370`; Steam must own the game process for presence
@@ -36,9 +37,17 @@ The right save pane reads actual enabled module vectors, including vanilla,
 through `manage.py`. Only supported compressed save versions and validated
 parallel vectors are accepted; missing/unknown metadata is reported honestly.
 Inspection runs in a separate process and cancels stale selection requests.
+World rows are selectable and show a summary of the world and fortress/save
+entries present locally; do not invent information about unindexed forts.
+Each tab's right pane has a Workshop button tied to its selected mod. Resolve
+numeric STEAM_FILE_ID metadata (or the Workshop directory ID), prefer the
+matching saved version, and disable links when there is no page. Game options
+list all locally installed modules, including vanilla, separately from new-world
+mod selection. World details replace the save mod list until a save is selected.
 Game options also use `manage.py`: expose supported keys from the current/default
 init files, apply only changed controls, preserve unrelated preferences, and
-back up files before replacement. Options apply on the next game launch.
+back up files before replacement. The Apply tooltip explains next-launch
+application and backups; keep that standing notice out of the form.
 
 `mute-job-cancellation.lua` removes only CANCEL_JOB from Audible Alerts' JOB_CANCEL
 sound mappings. Capture installs it and its on-map-load init independently of
@@ -69,5 +78,8 @@ Never launch Steam
 or DF during automated verification or relaunch the user's launcher.
 
 `tools/ui-test.cpp` includes the actual app; `tools/ui-test.sh UI_TEST_BINARY`
-runs its menu, column, mod-pane and options assertions offscreen with a scratch
-home and a stubbed sync command. Never run this harness without that wrapper.
+runs its menu, column-persistence, world, Workshop, mod-pane and options assertions
+offscreen with a scratch
+home and a stubbed sync command. Workshop URI checks must use a process-local
+URL handler and never fall through to Steam. Never run this harness without
+that wrapper.

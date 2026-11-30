@@ -39,6 +39,7 @@ public:
         status->setTextFormat(Qt::PlainText);
         layout->addWidget(status);
         apply = new QPushButton("Apply game options");
+        apply->setToolTip("Changes apply on the next game launch. Existing preferences are backed up.");
         apply->setEnabled(false);
         layout->addWidget(apply);
         worker = new QProcess(this);
@@ -76,10 +77,11 @@ public:
                     widget->setToolTip(item.value("help").toString());
                     form->addRow(item.value("label").toString(), widget);
                 }
-                status->setText(fields.isEmpty() ? "No supported game preferences found."
-                    : "Changes apply on the next game launch. Existing preferences are backed up.");
+                status->setText(fields.isEmpty() ? "No supported game preferences found." : QString());
+                status->setVisible(fields.isEmpty());
             } else {
                 status->setText(QString::fromUtf8(output + error).trimmed());
+                status->show();
                 if (code == 0)
                     for (auto it = pending.begin(); it != pending.end(); ++it)
                         baseline.insert(it.key(), it.value().toString());
@@ -95,6 +97,7 @@ public:
             if (error != QProcess::FailedToStart)
                 return;
             status->setText("The game-options helper could not start.");
+            status->show();
             loading = false;
             if (onBusy)
                 onBusy(false);
@@ -108,6 +111,7 @@ public:
                     values.insert(it.key(), it.value()());
             if (values.isEmpty()) {
                 status->setText("No changes to save.");
+                status->show();
                 return;
             }
             pending = values;
@@ -115,6 +119,7 @@ public:
                 onBusy(true);
             apply->setEnabled(false);
             status->setText("Saving game options…");
+            status->show();
             worker->start("df-launcher-saves", {"options"});
             worker->write(QJsonDocument(values).toJson());
             worker->closeWriteChannel();

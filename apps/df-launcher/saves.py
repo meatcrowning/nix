@@ -212,7 +212,7 @@ def main():
             print('Save restored.')
         elif action == 'options':
             apply_options(game_root(), json.load(sys.stdin), state / 'backups' / ('prefs-' + uuid.uuid4().hex))
-            print('Game options saved. They apply on the next game launch.')
+            print('Game options saved.')
         elif action == 'manifest':
             print('ulnl-saves-v2:' + ','.join(sorted({digest(folder) for folder in folders(root)} | ignored())))
         elif action == 'export':

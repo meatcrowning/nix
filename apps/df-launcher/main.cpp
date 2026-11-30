@@ -1,4 +1,6 @@
 #include <QApplication>
+#include <QStackedWidget>
+#include <QScrollBar>
 #include <QFileDialog>
 #include <QMessageBox>
 #include "options.h"
@@ -216,8 +218,15 @@ int main(int argc, char **argv)
     saves->setAlternatingRowColors(true);
     saves->setUniformRowHeights(true);
     saves->header()->setStretchLastSection(false);
-    saves->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    saves->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    saves->header()->setSectionResizeMode(QHeaderView::Interactive);
+    if (!saves->header()->restoreState(settings.value("saveColumns").toByteArray())) {
+        const QList<int> widths{230, 180, 55, 120, 95, 45};
+        for (int index = 0; index < widths.size(); ++index)
+            saves->header()->resizeSection(index, widths[index]);
+    }
+    QObject::connect(saves->header(), &QHeaderView::sectionResized, &window, [&] {
+        settings.setValue("saveColumns", saves->header()->saveState());
+    });
     saves->setAccessibleName("Saved games");
     auto *saveSplit = new QSplitter(Qt::Horizontal);
     saveSplit->addWidget(saves);
@@ -225,7 +234,20 @@ int main(int argc, char **argv)
     saveMods->setStyle(paneStyle);
     saveMods->setAccessibleName("Enabled mods for selected save");
     saveMods->setToolTip("Enabled modules in the selected save, including vanilla content.");
-    saveSplit->addWidget(saveMods);
+    auto *saveDetail = new QStackedWidget;
+    saveDetail->addWidget(saveMods);
+    auto *worldInfo = new QPlainTextEdit;
+    worldInfo->setReadOnly(true);
+    worldInfo->setAccessibleName("Selected world information");
+    saveDetail->addWidget(worldInfo);
+    auto *saveSide = new QWidget;
+    auto *saveSideLayout = new QVBoxLayout(saveSide);
+    saveSideLayout->setContentsMargins(0, 0, 0, 0);
+    saveSideLayout->addWidget(saveDetail, 1);
+    auto *saveWorkshop = new QPushButton("Open in Steam Workshop");
+    saveWorkshop->setEnabled(false);
+    saveSideLayout->addWidget(saveWorkshop, 0, Qt::AlignRight);
+    saveSplit->addWidget(saveSide);
     saveSplit->setStretchFactor(0, 3);
     saveSplit->setStretchFactor(1, 1);
     saveSplit->setChildrenCollapsible(false);
@@ -238,7 +260,10 @@ int main(int argc, char **argv)
     auto *mods = new QListWidget;
     mods->setStyle(paneStyle);
     mods->setAccessibleName("Mods for new worlds");
-    modLayout->addWidget(mods);
+    modLayout->addWidget(mods, 1);
+    auto *worldWorkshop = new QPushButton("Open in Steam Workshop");
+    worldWorkshop->setEnabled(false);
+    modLayout->addWidget(worldWorkshop, 0, Qt::AlignRight);
     auto *worldForm = new QWidget;
     auto *form = new QFormLayout(worldForm);
     QMap<QString, QComboBox *> worldFields;
@@ -280,7 +305,24 @@ int main(int argc, char **argv)
     const int savesTab = tabs->addTab(savePane, "&Saves");
     const int worldTab = tabs->addTab(split, "&World Gen");
     auto *gameOptions = new GameOptions(check);
-    const int optionsTab = tabs->addTab(gameOptions, "&Game options");
+    auto *optionsSplit = new QSplitter(Qt::Horizontal);
+    optionsSplit->addWidget(gameOptions);
+    auto *installedSide = new QWidget;
+    auto *installedLayout = new QVBoxLayout(installedSide);
+    installedLayout->setContentsMargins(0, 0, 0, 0);
+    auto *installedList = new QListWidget;
+    installedList->setStyle(paneStyle);
+    installedList->setAccessibleName("All installed mods");
+    installedLayout->addWidget(installedList, 1);
+    auto *optionsWorkshop = new QPushButton("Open in Steam Workshop");
+    optionsWorkshop->setEnabled(false);
+    installedLayout->addWidget(optionsWorkshop, 0, Qt::AlignRight);
+    optionsSplit->addWidget(installedSide);
+    optionsSplit->setChildrenCollapsible(false);
+    optionsSplit->setStretchFactor(0, 2);
+    optionsSplit->setStretchFactor(1, 1);
+    optionsSplit->restoreState(settings.value("optionsSplitter").toByteArray());
+    const int optionsTab = tabs->addTab(optionsSplit, "&Game options");
     tabs->setCurrentIndex(qBound(savesTab, settings.value("tab", savesTab).toInt(), optionsTab));
     tabs->setStyle(paneStyle);
     sections->addWidget(tabs);
@@ -319,9 +361,13 @@ int main(int argc, char **argv)
         + "/Bay 12 Games/Dwarf Fortress";
     const auto modRoot = QFileInfo::exists(game + "/prefs/portable.txt") ? game : dataRoot;
     QMap<QString, QString> installedMods;
+    QMap<QString, QString> allModNames;
+    QMap<QString, QString> workshopIds;
+    QMap<QString, QString> workshopVersions;
+    const auto workshopRoot = QFileInfo(common).absolutePath() + "/workshop/content/975370";
     QSet<QString> vanilla;
-    for (const auto &directory : {game + "/data/vanilla", modRoot + "/mods", game + "/mods",
-                                  QFileInfo(common).absolutePath() + "/workshop/content/975370"}) {
+    for (const auto &directory : {game + "/data/vanilla", modRoot + "/data/installed_mods",
+                                  game + "/data/installed_mods", modRoot + "/mods", game + "/mods", workshopRoot}) {
         QDirIterator files(directory, {"info.txt"}, QDir::Files, QDirIterator::Subdirectories);
         while (files.hasNext()) {
             QFile info(files.next());
@@ -332,6 +378,15 @@ int main(int argc, char **argv)
             const auto name = QRegularExpression(R"(\[NAME:([^\]\r\n]+)\])").match(text).captured(1);
             if (id.isEmpty())
                 continue;
+            allModNames.insert(id, name.isEmpty() ? id : name);
+            auto workshop = QRegularExpression(R"(\[STEAM_FILE_ID:([0-9]+)\])").match(text).captured(1);
+            if (workshop.toULongLong() == 0 && info.fileName().startsWith(workshopRoot + "/"))
+                workshop = QDir(workshopRoot).relativeFilePath(info.fileName()).section('/', 0, 0);
+            if (workshop.toULongLong() > 0) {
+                workshopIds.insert(id, workshop);
+                const auto version = QRegularExpression(R"(\[NUMERIC_VERSION:([0-9]+)\])").match(text).captured(1);
+                workshopVersions.insert(id + "\n" + version, workshop);
+            }
             if (directory.endsWith("/data/vanilla"))
                 vanilla.insert(id);
             else if (!installedMods.contains(id))
@@ -343,9 +398,36 @@ int main(int argc, char **argv)
             continue;
         auto *item = new QListWidgetItem(it.value(), mods);
         item->setData(Qt::UserRole, it.key());
+        item->setData(Qt::UserRole + 1, workshopIds.value(it.key()));
         item->setToolTip(it.key());
         item->setCheckState(Qt::Unchecked);
     }
+    for (auto it = allModNames.cbegin(); it != allModNames.cend(); ++it) {
+        auto *item = new QListWidgetItem(it.value() + (vanilla.contains(it.key()) ? " (vanilla)" : ""), installedList);
+        item->setData(Qt::UserRole, it.key());
+        item->setData(Qt::UserRole + 1, workshopIds.value(it.key()));
+        item->setToolTip(it.key());
+    }
+    const auto wireWorkshop = [&](QListWidget *list, QPushButton *button) {
+        const auto update = [list, button] {
+            const auto *item = list->currentItem();
+            const auto id = item ? item->data(Qt::UserRole + 1).toString() : QString();
+            button->setEnabled(id.toULongLong() > 0);
+            button->setToolTip(id.toULongLong() > 0 ? "Open the selected mod's Steam Workshop page."
+                : "Select a mod with a Steam Workshop page. Vanilla modules have no Workshop page.");
+        };
+        QObject::connect(list, &QListWidget::currentItemChanged, &window, update);
+        QObject::connect(button, &QPushButton::clicked, &window, [list] {
+            const auto *item = list->currentItem();
+            const auto id = item ? item->data(Qt::UserRole + 1).toString() : QString();
+            if (id.toULongLong() > 0)
+                QDesktopServices::openUrl(QUrl("steam://url/CommunityFilePage/" + id));
+        });
+        update();
+    };
+    wireWorkshop(saveMods, saveWorkshop);
+    wireWorkshop(mods, worldWorkshop);
+    wireWorkshop(installedList, optionsWorkshop);
     mods->setDragDropMode(QAbstractItemView::InternalMove);
     const auto dfhackPresets = [&] {
         QFile file(game + "/dfhack-config/mod-manager.json");
@@ -426,7 +508,7 @@ int main(int argc, char **argv)
     auto logFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     logFont.setPointSizeF(app.font().pointSizeF());
     log->setFont(logFont);
-    log->setPlaceholderText("Launch diagnostics will appear here.");
+    log->setPlaceholderText("Log will appear here.");
     log->setAccessibleName("Launch log");
     auto *logPane = new QWidget;
     auto *logLayout = new QVBoxLayout(logPane);
@@ -639,6 +721,7 @@ int main(int argc, char **argv)
             log->appendPlainText("Could not open the run directory.");
     });
 
+    std::function<void()> refreshSelectedWorld;
     QStringList previousSaves;
     const auto refreshSaves = [&] {
         QFileInfoList worlds;
@@ -667,10 +750,14 @@ int main(int argc, char **argv)
                     item->setText(3, relativeTime(item->data(3, Qt::UserRole).toDateTime()));
                 }
             }
+            if (refreshSelectedWorld)
+                refreshSelectedWorld();
             return;
         }
         previousSaves = snapshot;
         const auto selected = saveName(saves->currentItem());
+        const bool selectedGroup = saves->currentItem() && !saves->currentItem()->parent();
+        const auto selectedWorld = selectedGroup ? saves->currentItem()->data(0, Qt::UserRole + 1).toByteArray() : QByteArray();
         QHash<QByteArray, bool> expanded;
         for (int index = 0; index < saves->topLevelItemCount(); ++index) {
             auto *group = saves->topLevelItem(index);
@@ -685,13 +772,14 @@ int main(int argc, char **argv)
             auto *group = groups.value(details.key);
             if (!group) {
                 group = new QTreeWidgetItem(saves, {details.world.isEmpty() ? "Unidentified worlds" : details.world});
-                group->setFlags(group->flags() & ~Qt::ItemIsSelectable);
                 group->setFirstColumnSpanned(true);
                 group->setData(0, Qt::UserRole + 1, details.key);
                 auto font = group->font(0);
                 font.setBold(true);
                 group->setFont(0, font);
                 groups.insert(details.key, group);
+                if (selectedGroup && details.key == selectedWorld)
+                    selection = group;
             }
             const auto name = world.dir().dirName();
             auto computer = QSysInfo::machineHostName().section('.', 0, 0);
@@ -878,7 +966,47 @@ int main(int argc, char **argv)
     inspectSave = [&] {
         if (check)
             return;
-        requestedInspection = saveName(saves->currentItem());
+        auto *selected = saves->currentItem();
+        requestedInspection = saveName(selected);
+        if (selected && !selected->parent()) {
+            if (inspector->state() != QProcess::NotRunning)
+                inspector->kill();
+            saveMods->clear();
+            QStringList info;
+            info << selected->text(0) << "";
+            if (selected->data(0, Qt::UserRole + 1).toByteArray().isEmpty())
+                info << "These saves could not be identified as a single world.";
+            info << "Available saves: " + QString::number(selected->childCount());
+            QMap<QString, QStringList> forts;
+            QDateTime latest;
+            for (int index = 0; index < selected->childCount(); ++index) {
+                const auto *save = selected->child(index);
+                const auto saved = save->data(3, Qt::UserRole).toDateTime();
+                if (!latest.isValid() || saved > latest)
+                    latest = saved;
+                auto description = save->text(0);
+                if (!save->text(2).isEmpty())
+                    description += " — year " + save->text(2);
+                forts[save->text(1)].append(description);
+            }
+            if (latest.isValid())
+                info << "Last saved: " + relativeTime(latest) + " (" + QLocale().toString(latest, QLocale::LongFormat) + ")";
+            info << "" << "Fortresses recorded in these saves:";
+            for (auto it = forts.cbegin(); it != forts.cend(); ++it) {
+                info << "" << (it.key().isEmpty() ? "World-only / unidentified saves" : it.key());
+                for (const auto &save : it.value())
+                    info << "  " + save;
+            }
+            const auto text = info.join('\n');
+            if (worldInfo->toPlainText() != text) {
+                const auto position = worldInfo->verticalScrollBar()->value();
+                worldInfo->setPlainText(text);
+                worldInfo->verticalScrollBar()->setValue(position);
+            }
+            saveDetail->setCurrentWidget(worldInfo);
+            return;
+        }
+        saveDetail->setCurrentWidget(saveMods);
         if (inspector->state() != QProcess::NotRunning) {
             if (requestedInspection != activeInspection)
                 inspector->kill();
@@ -907,7 +1035,11 @@ int main(int argc, char **argv)
             const auto mod = value.toObject();
             auto *item = new QListWidgetItem(mod.value("name").toString()
                 + (mod.value("vanilla").toBool() ? " (vanilla)" : ""), saveMods);
-            item->setToolTip(mod.value("id").toString() + " · version " + QString::number(mod.value("version").toInt()));
+            const auto id = mod.value("id").toString();
+            const auto version = QString::number(mod.value("version").toInt());
+            item->setData(Qt::UserRole, id);
+            item->setData(Qt::UserRole + 1, workshopVersions.value(id + "\n" + version, workshopIds.value(id)));
+            item->setToolTip(id + " · version " + version);
         }
     });
     QObject::connect(inspector, &QProcess::errorOccurred, &window, [&](QProcess::ProcessError error) {
@@ -917,6 +1049,10 @@ int main(int argc, char **argv)
         }
     });
     QObject::connect(saves, &QTreeWidget::currentItemChanged, &window, inspectSave);
+    refreshSelectedWorld = [&] {
+        if (saves->currentItem() && !saves->currentItem()->parent())
+            inspectSave();
+    };
     QTimer syncTimer;
     QObject::connect(&syncTimer, &QTimer::timeout, &window, beginSync);
     syncTimer.start(300000);
@@ -944,6 +1080,8 @@ int main(int argc, char **argv)
         settings.setValue("worldSplitter", split->saveState());
         settings.setValue("sections", sections->saveState());
         settings.setValue("saveSplitter", saveSplit->saveState());
+        settings.setValue("optionsSplitter", optionsSplit->saveState());
+        settings.setValue("saveColumns", saves->header()->saveState());
     });
     window.show();
     return app.exec();
