@@ -1,0 +1,312 @@
+diff --git a/native/main.cpp b/native/main.cpp
+index fd5a8fd..63ec961 100644
+--- a/native/main.cpp
++++ b/native/main.cpp
+@@ -815,7 +815,7 @@ public:
+     QRect tileGeometry(int i) const
+     {
+         if (i < 0 || i >= count()) return {};
+-        const auto r = tiles[i].rect.translated(0, -verticalScrollBar()->value());
++        const auto r = tiles[i].rect.translated(0, -scroller->visualPosition());
+         return r.intersects(viewport()->rect()) ? r : QRect();
+     }
+     void setPlaying(const QJsonValue &uid, bool active)
+@@ -849,7 +849,7 @@ protected:
+         QPainter p(viewport());
+         p.setRenderHint(QPainter::Antialiasing);
+         p.setRenderHint(QPainter::SmoothPixmapTransform);
+-        const int dy = verticalScrollBar()->value();
++        const int dy = scroller->visualPosition();
+         const QRect visible = event->rect().translated(0, dy);
+         const QRect nearby(0, dy - viewport()->height() / 2, viewport()->width(), viewport()->height() * 2);
+         paintBackdrop(p, event->rect());
+@@ -969,7 +969,7 @@ protected:
+         viewport()->update();
+         auto at = event->globalPos();
+         if (event->reason() != QContextMenuEvent::Mouse)
+-            at = viewport()->mapToGlobal(tiles[index].rect.translated(0, -verticalScrollBar()->value()).center());
++            at = viewport()->mapToGlobal(tiles[index].rect.translated(0, -scroller->visualPosition()).center());
+         menuRequested(index, at);
+     }
+ 
+@@ -1057,7 +1057,7 @@ private:
+         const int bottom = heights.empty() ? margin : *std::max_element(heights.begin(), heights.end());
+         return bottom + footerHeight;
+     }
+-    QRect viewRect() const { return {0, verticalScrollBar()->value(), viewport()->width(), viewport()->height()}; }
++    QRect viewRect() const { return {0, scroller->visualPosition(), viewport()->width(), viewport()->height()}; }
+     static int frames(const Tile &t) { return int(t.post["media"].toArray().size()); }
+ 
+     void measureColumns()
+@@ -1158,7 +1158,7 @@ private:
+ 
+     std::pair<int, Part> hitAt(QPoint viewportPos) const
+     {
+-        const QPoint pos = viewportPos + QPoint(0, verticalScrollBar()->value());
++        const QPoint pos = viewportPos + QPoint(0, scroller->visualPosition());
+         for (int i = 0; i < count(); ++i) {
+             const auto &t = tiles[i];
+             if (!t.rect.contains(pos)) continue;
+@@ -1199,7 +1199,7 @@ private:
+     void animateSlides()
+     {
+         const auto now = tempo.elapsed();
+-        const int dy = verticalScrollBar()->value();
++        const int dy = scroller->visualPosition();
+         bool moving = false;
+         for (auto &t : tiles) {
+             if (t.from < 0) continue;
+@@ -1655,7 +1655,7 @@ private:
+             if (serial != hoverGeneration) return;
+             hoverImage = std::move(image);
+             const int i = byUid.value(hoverUid, -1);
+-            if (i >= 0 && i < count()) viewport()->update(tiles[i].image.translated(0, -verticalScrollBar()->value()));
++            if (i >= 0 && i < count()) viewport()->update(tiles[i].image.translated(0, -scroller->visualPosition()));
+         };
+         connect(sink, &QVideoSink::videoFrameChanged, this, [this, serial, scaler](const QVideoFrame &frame) {
+             if (serial != hoverGeneration) return;
+@@ -1706,7 +1706,7 @@ private:
+         hoverImage = {};
+         hoverUid.clear();
+         hoverIndex = -1;
+-        if (i >= 0 && i < count()) viewport()->update(tiles[i].image.translated(0, -verticalScrollBar()->value()));
++        if (i >= 0 && i < count()) viewport()->update(tiles[i].image.translated(0, -scroller->visualPosition()));
+         syncMotion();
+     }
+ 
+@@ -1733,7 +1733,7 @@ private:
+             const int i = byUid.value(uid, -1);
+             if (found == previews.end() || found->player != backend || i < 0 || i >= count()) return;
+             found->frame = std::move(image);
+-            viewport()->update(tiles[i].image.translated(0, -verticalScrollBar()->value()));
++            viewport()->update(tiles[i].image.translated(0, -scroller->visualPosition()));
+         };
+         connect(sink, &QVideoSink::videoFrameChanged, this, [this, uid, scaler](const QVideoFrame &frame) {
+             const int i = byUid.value(uid, -1);
+diff --git a/native/scroller.h b/native/scroller.h
+index 4adb19d..51e4481 100644
+--- a/native/scroller.h
++++ b/native/scroller.h
+@@ -1,27 +1,32 @@
+ #pragma once
+ #include <QtWidgets>
++#include <algorithm>
+ #include <cmath>
+ #include <deque>
++#include <iterator>
+ 
+ // Smooth vertical scrolling for a QAbstractScrollArea. A wheel notch glides to
+ // where Qt would have jumped, and a trackpad coasts on after the fingers lift:
+-// Qt widgets get no momentum from the toolkit outside macOS. Distances match
+-// Qt's own wheel handling, so the speed people are used to stays the same.
++// the viewport stretches slightly at either edge while the scrollbar stays in range.
+ class Scroller : public QObject
+ {
+ public:
+-    explicit Scroller(QAbstractScrollArea *area) : QObject(area), bar(area->verticalScrollBar())
++    explicit Scroller(QAbstractScrollArea *area) : QObject(area), viewport(area->viewport()), bar(area->verticalScrollBar())
+     {
+         area->viewport()->installEventFilter(this);
+         bar->installEventFilter(this);
+         timer.setTimerType(Qt::PreciseTimer);
+         connect(&timer, &QTimer::timeout, this, [this] { tick(); });
++        pos = bar->value();
++        connect(bar, &QScrollBar::rangeChanged, this, [this] { stop(); });
+         // Anything else that moves the bar (dragging it, keys, a restored spot) wins.
+-        connect(bar, &QScrollBar::valueChanged, this, [this](int value) {
+-            if (!driving && value != qRound(pos)) stop();
++        connect(bar, &QScrollBar::valueChanged, this, [this] {
++            if (!driving) stop();
+         });
+     }
+ 
++    int visualPosition() const { return bar->value() + qRound(overshoot / 2); }
++
+     bool moving() const { return mode != Idle; }
+     void stop()
+     {
+@@ -29,51 +34,58 @@ public:
+         mode = Idle;
+         velocity = 0;
+         samples.clear();
++        pos = bar->value();
++        setOvershoot(0);
+     }
+ 
+     // Exposed for the offscreen check; the event filter is the normal route.
+     bool wheel(QWheelEvent *event)
+     {
+-        if (event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier)) return false;
+         const auto phase = event->phase();
+-        const int angle = event->angleDelta().y();
+-        if (angle == 0 && event->angleDelta().x() != 0) return false;
+-        const double step = -angle / 120.0 * QApplication::wheelScrollLines() * bar->singleStep();
++        if (phase != Qt::ScrollEnd &&
++            (event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier))) return false;
++        const auto pixels = event->pixelDelta();
++        const auto angle = event->angleDelta();
++        const auto delta = pixels.isNull() ? angle : pixels;
++        if (!delta.y() && delta.x()) return false;
++        if (bar->maximum() == bar->minimum()) return false;
++        const double step = pixels.isNull()
++            ? -angle.y() / 120.0 * QApplication::wheelScrollLines() * bar->singleStep()
++            : -double(pixels.y());
+         const qint64 now = qint64(event->timestamp());
+         if (phase == Qt::NoScrollPhase) {
+             // A wheel: glide to the target, and keep adding to it while notches arrive.
+-            if (mode != Glide || (target - pos) * step < 0) {
+-                if (mode == Idle) pos = bar->value();
+-                target = pos;
+-            }
+-            stop();
+-            target = std::clamp(target + step, double(bar->minimum()), double(bar->maximum()));
++            if (!step) return true;
++            if (mode != Glide || (target - pos) * step < 0) target = pos;
++            samples.clear();
++            target = bounded(target + step);
+             start(Glide);
+             return true;
+         }
+         if (phase == Qt::ScrollBegin) {
+-            stop();
+-            pos = bar->value();
++            timer.stop();
++            mode = Idle;
++            samples.clear();
+             return true;
+         }
+         if (phase == Qt::ScrollEnd) {
+             const double v = fingerVelocity(now);
+-            stop();
+-            pos = bar->value();
++            samples.clear();
+             velocity = v;
+-            if (std::abs(velocity) > minimumFling) start(Fling);
++            if (overshoot) settle();
++            else if (std::abs(velocity) > minimumFling) start(Fling);
+             return true;
+         }
+-        // ScrollUpdate (and macOS momentum): follow the fingers exactly.
+-        if (mode != Idle) {
+-            const auto kept = samples;
+-            stop();
+-            samples = kept;
++        // Phased touchpad input already carries surface-pixel distances.
++        timer.stop();
++        mode = Idle;
++        if (phase == Qt::ScrollMomentum) samples.clear();
++        else if (step) {
++            samples.push_back({now, step});
++            while (samples.size() > 1 && now - samples.front().first > window) samples.pop_front();
+         }
+-        if (samples.empty()) pos = bar->value();
+-        samples.push_back({now, step});
+-        while (samples.size() > 1 && now - samples.front().first > window) samples.pop_front();
+         move(pos + step);
++        if (phase == Qt::ScrollMomentum && overshoot) settle();
+         return true;
+     }
+ 
+@@ -86,14 +98,16 @@ protected:
+     }
+ 
+ private:
+-    enum Mode { Idle, Glide, Fling };
+-    static constexpr double glideMillis = 55, flingMillis = 325, minimumFling = 0.2, window = 90;
++    enum Mode { Idle, Glide, Fling, Bounce };
++    static constexpr double glideMillis = 55, flingMillis = 325, bounceMillis = 65;
++    static constexpr double minimumFling = 0.2, window = 90, bounceLimit = 96;
+ 
++    QWidget *viewport;
+     QScrollBar *bar;
+     QTimer timer;
+     QElapsedTimer clock;
+     Mode mode = Idle;
+-    double pos = 0, target = 0, velocity = 0;  // velocity in pixels per millisecond
++    double pos = 0, target = 0, velocity = 0, overshoot = 0;  // velocity in pixels per millisecond
+     bool driving = false;
+     std::deque<std::pair<qint64, double>> samples;
+ 
+@@ -102,10 +116,12 @@ private:
+     double fingerVelocity(qint64 now) const
+     {
+         double distance = 0;
+-        qint64 first = now;
+-        for (const auto &[t, d] : samples)
+-            if (now - t <= window) { distance += d; first = std::min(first, t); }
+-        const qint64 span = now - first;
++        const auto first = std::find_if(samples.begin(), samples.end(),
++                                        [now](const auto &sample) { return now - sample.first <= window; });
++        if (first == samples.end()) return 0;
++        for (auto sample = std::next(first); sample != samples.end(); ++sample)
++            distance += sample->second;
++        const qint64 span = now - first->first;
+         return span < 8 ? 0 : distance / span;
+     }
+ 
+@@ -122,24 +138,57 @@ private:
+     void tick()
+     {
+         const double dt = qBound(1.0, double(clock.restart()), 50.0);
+-        if (mode == Glide) {
+-            double next = pos + (target - pos) * (1 - std::exp(-dt / glideMillis));
++        if (mode == Glide || mode == Bounce) {
++            const double duration = mode == Bounce ? bounceMillis : glideMillis;
++            double next = pos + (target - pos) * (1 - std::exp(-dt / duration));
+             if (std::abs(target - next) < 0.5) next = target;
+             move(next);
+-            if (next == target) stop();
++            if (next == target) {
++                if (mode == Glide && overshoot) settle();
++                else stop();
++            }
+         } else if (mode == Fling) {
+             move(pos + velocity * dt);
+-            velocity *= std::exp(-dt / flingMillis);
+-            if (std::abs(velocity) < 0.02) stop();
++            if (overshoot) {
++                move(pos + velocity * 16);
++                settle();
++            } else {
++                velocity *= std::exp(-dt / flingMillis);
++                if (std::abs(velocity) < 0.02) stop();
++            }
+         }
+-        if (mode != Idle && (pos <= bar->minimum() || pos >= bar->maximum())) stop();
++    }
++
++    double edgePosition(double position) const
++    {
++        return std::clamp(position, double(bar->minimum()), double(bar->maximum()));
++    }
++
++    double bounded(double position) const
++    {
++        return std::clamp(position, bar->minimum() - bounceLimit, bar->maximum() + bounceLimit);
++    }
++
++    void settle()
++    {
++        target = edgePosition(pos);
++        start(Bounce);
++    }
++
++    void setOvershoot(double amount)
++    {
++        const int before = qRound(overshoot / 2);
++        overshoot = amount;
++        if (before != qRound(overshoot / 2)) viewport->update();
+     }
+ 
+     void move(double to)
+     {
+-        pos = std::clamp(to, double(bar->minimum()), double(bar->maximum()));
++        pos = bounded(to);
++        const double legal = edgePosition(pos);
++        setOvershoot(pos - legal);
+         driving = true;
+-        bar->setValue(qRound(pos));
++        bar->setValue(qRound(legal));
+         driving = false;
+     }
+ };
