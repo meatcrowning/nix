@@ -230,7 +230,7 @@ int main(int argc, char **argv)
     saveSplit->setStretchFactor(1, 1);
     saveSplit->setChildrenCollapsible(false);
     saveSplit->restoreState(settings.value("saveSplitter").toByteArray());
-    saveLayout->addWidget(saveSplit);
+    saveLayout->addWidget(saveSplit, 1);
 
     auto *modPane = new QWidget;
     auto *modLayout = new QVBoxLayout(modPane);
@@ -478,6 +478,8 @@ int main(int argc, char **argv)
     auto *openSaves = saveTools->addAction("Open saves folder");
     auto *restore = saveTools->addAction("Restore deleted save…");
     auto *syncStatus = new QLabel;
+    syncStatus->setObjectName("saveStatus");
+    syncStatus->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
     syncStatus->setTextFormat(Qt::PlainText);
     syncStatus->setWordWrap(true);
     saveLayout->addWidget(syncStatus);

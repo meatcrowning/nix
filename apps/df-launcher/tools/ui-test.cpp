@@ -40,6 +40,10 @@ int main(int argc, char **argv)
                     return;
                 }
                 Q_ASSERT(QGuiApplication::platformName() == "offscreen");
+                auto *status = window->findChild<QLabel *>("saveStatus");
+                Q_ASSERT(status);
+                Q_ASSERT(status->height() <= status->fontMetrics().height() + 8);
+                Q_ASSERT(tree->height() > status->height() * 3);
                 Q_ASSERT(tree->headerItem()->text(5) == " ");
                 auto *row = tree->topLevelItem(0)->child(0);
                 Q_ASSERT(row->text(5) == "air");
