@@ -96,6 +96,13 @@ class PaneStyle : public QProxyStyle {
     }
 public:
     using QProxyStyle::QProxyStyle;
+    void polish(QWidget *widget) override {
+        // Oxygen installs separate glowing frame widgets on scroll areas.
+        // Removing the pane frame also prevents those child decorations.
+        if (auto *pane = qobject_cast<QAbstractScrollArea *>(widget))
+            pane->setFrameShape(QFrame::NoFrame);
+        QProxyStyle::polish(widget);
+    }
     void drawPrimitive(PrimitiveElement element, const QStyleOption *option,
                        QPainter *painter, const QWidget *widget) const override {
         if (element != PE_FrameFocusRect)
@@ -122,6 +129,7 @@ struct SaveDetails {
     QString world;
     QByteArray key;
     int year = 0;
+    int month = -1;
 };
 
 QString decodeName(QByteArray name)
@@ -193,7 +201,23 @@ SaveDetails readSave(const QString &path)
     const auto world = readName();
     if (world.isEmpty() || year < 0)
         return {};
-    return {decodeName(fortress), decodeName(world), nativeWorld + '\0' + identity, year};
+    readName(); // Timeline/manual save name precedes the saved calendar.
+    int month = -1;
+    if (offset + 8 <= summary.size()) {
+        const auto calendarYear = qFromLittleEndian<qint32>(summary.constData() + offset);
+        const auto ticks = qFromLittleEndian<qint32>(summary.constData() + offset + 4);
+        if (calendarYear == year && ticks >= 0 && ticks < 403200)
+            month = ticks / 33600;
+    }
+    return {decodeName(fortress), decodeName(world), nativeWorld + '\0' + identity, year, month};
+}
+
+QString saveDate(const SaveDetails &details)
+{
+    static const QStringList months{"Granite", "Slate", "Felsite", "Hematite", "Malachite", "Galena",
+                                    "Limestone", "Sandstone", "Timber", "Moonstone", "Opal", "Obsidian"};
+    return (details.month >= 0 && details.month < months.size() ? months[details.month] + " " : QString())
+        + QString::number(details.year);
 }
 
 QString relativeTime(const QDateTime &saved)
@@ -251,7 +275,7 @@ int main(int argc, char **argv)
     auto *saveLayout = new QVBoxLayout(savePane);
     saveLayout->setContentsMargins(0, 0, 0, 0);
     auto *saves = new QTreeWidget;
-    saves->setHeaderLabels({"Save", "Fortress", "Year", "Last saved", "File size", " "});
+    saves->setHeaderLabels({"Save", "Fortress", "Date", "Last saved", "File size", " "});
     saves->setAlternatingRowColors(true);
     saves->setUniformRowHeights(true);
     saves->header()->setStretchLastSection(false);
@@ -827,7 +851,7 @@ int main(int argc, char **argv)
                 computer = "air";
             auto *item = new QTreeWidgetItem(group, {
                 name, details.fortress,
-                details.world.isEmpty() ? QString() : QString::number(details.year),
+                details.world.isEmpty() ? QString() : saveDate(details),
                 relativeTime(world.lastModified()),
                 QLocale().formattedDataSize(world.size()), computer
             });
@@ -904,7 +928,7 @@ int main(int argc, char **argv)
     });
 
     auto *columns = window.menuBar()->addMenu("&Columns");
-    const QStringList columnNames{"Save", "Fortress", "Year", "Last saved", "File size", "Computer"};
+    const QStringList columnNames{"Save", "Fortress", "Date", "Last saved", "File size", "Computer"};
     for (int index = 0; index < columnNames.size(); ++index) {
         auto *action = columns->addAction(columnNames[index]);
         action->setCheckable(true);
@@ -1017,7 +1041,7 @@ int main(int argc, char **argv)
                     latest = saved;
                 auto description = save->text(0);
                 if (!save->text(2).isEmpty())
-                    description += " — year " + save->text(2);
+                    description += " — " + save->text(2);
                 forts[save->text(1)].append(description);
             }
             if (latest.isValid())

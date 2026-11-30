@@ -4,9 +4,11 @@ Native Qt Widgets application, packaged by `home/prog/df-launcher.nix`.
 C++/Rust changes require a rebuild; `saves.py` runs live source on both hosts.
 Use native desktop font sizes for diagnostics. The application-wide PaneStyle
 removes focus paint flags and focus rectangles while preserving native control
-types, selection, hover feedback, and keyboard focus policies. Content panes have no redundant
-Saved games, Mods for new worlds, or Launch log headings. Last saved is a live
-relative time; its tooltip holds the absolute timestamp. The unlabelled host
+types, selection, hover feedback, and keyboard focus policies. Scroll areas are
+frameless so Oxygen cannot install separate glowing pane decorations. Content
+panes have no redundant Saved games, Mods for new worlds, or Launch log headings.
+Date displays the saved Dwarf Fortress month and year when the supported calendar
+header is available. Last saved is a live relative time; its tooltip holds the absolute timestamp. The unlabelled host
 column displays only `top` or `air`, using `.ulnl-origin` and falling back to the
 local host for untagged saves. Column visibility persists and is controlled by
 the Columns menu or header context menu. Header sections use Interactive resizing
@@ -82,6 +84,7 @@ Verify with `tools/manage-test.py`, `tools/saves-test.py`, `tools/workshop-test.
 `tools/steam-launch-test.py CAPTURE_BINARY GENERATED_DIRECT_GAME_SCRIPT`. The
 last harness replaces Steam with a scratch executable and refuses to run if
 that replacement fails.
+Run `lua tools/load-save-test.lua load-save.lua` for clamped title-card selection.
 Run `lua tools/mod-profile-test.lua mod-profile.lua` with Lua 5.3+ for profile
 ID resolution; it mocks DFHack and never connects to the game.
 For the GUI's `--check`, use the root offscreen guard, scratch HOME/config/game,

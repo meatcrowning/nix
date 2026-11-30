@@ -27,7 +27,7 @@ def strings(values):
 def text(value):
     return struct.pack('<H',len(value))+value
 blob=bytes(166)+text(b'Test Fortress')+text(b'Test native world')
-blob+=struct.pack('<i',250)+b'identity'+text(b'Test World')
+blob+=struct.pack('<i',250)+b'identity'+text(b'Test World')+text(b'Timeline')+struct.pack('<ii',250,268800)
 blob+=strings([b'vanilla_creatures',b'example_mod'])
 blob+=struct.pack('<III',2,5317,10)+struct.pack('<III',2,5315,1)
 blob+=strings([b'data/vanilla/vanilla_creatures/',b'data/installed_mods/example_mod (10)/'])

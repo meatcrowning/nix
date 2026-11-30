@@ -21,7 +21,9 @@ end
 
 -- The current title screen draws its save lists directly and handles mouse
 -- clicks itself. Clicking a rendered row uses the game's normal load path.
-local function click_row(title, label)
+local function click_row(title, label, index)
+    index = index or 0
+    if index < 0 then return false end
     local width, height = dfhack.screen.getWindowSize()
     for y = 0, height - 1 do
         local row = {}
@@ -31,7 +33,9 @@ local function click_row(title, label)
             row[x + 1] = ch and ch >= 32 and ch <= 126 and string.char(ch) or ' '
         end
         local x = table.concat(row):find(label, 1, true)
-        if x then
+        if x and index > 0 then
+            index = index - 1
+        elseif x then
             local gps = df.global.gps
             local old_x, old_y = gps.mouse_x, gps.mouse_y
             gps.mouse_x, gps.mouse_y = x - 1, y
@@ -72,21 +76,23 @@ local function advance()
             end
             assert(world_index, 'world is missing from the game menu')
             title.scroll_position_world_choice = world_index
-        elseif title.scroll_position_world_choice == world_index then
-            click_row(title, 'World: ')
+        else
+            -- The game clamps the scroll offset near the end of the list.
+            -- Select the target's visible card, rather than the first card.
+            click_row(title, 'World: ', world_index - title.scroll_position_world_choice)
         end
     elseif title.mode == mode.CONTINUE_ACTIVE then
         if not save_index then
             for i, entry in ipairs(title.savegame_header_game) do
-                if entry.full_path == target.full_path then
+                if folder(entry.full_path) == save then
                     save_index = i
                     break
                 end
             end
             assert(save_index, 'save is missing from its world menu')
             title.scroll_position_game_choice = save_index
-        elseif title.scroll_position_game_choice == save_index then
-            click_row(title, 'Folder: ')
+        else
+            click_row(title, 'Folder: ', save_index - title.scroll_position_game_choice)
         end
     end
 end

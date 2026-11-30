@@ -147,6 +147,10 @@ int main(int argc, char **argv)
                 Q_ASSERT(workshopLinks == 3);
                 auto *row = tree->topLevelItem(0)->child(0);
                 Q_ASSERT(row->text(5) == "air");
+                Q_ASSERT(tree->headerItem()->text(2) == "Date");
+                Q_ASSERT(row->text(2) == "Timber 250");
+                for (auto *pane : window->findChildren<QAbstractScrollArea *>())
+                    Q_ASSERT(pane->frameShape() == QFrame::NoFrame);
                 Q_ASSERT(row->text(3) == "2 hours ago");
                 Q_ASSERT(!row->toolTip(3).isEmpty());
                 Q_ASSERT(mods->item(0)->text().contains("vanilla"));
