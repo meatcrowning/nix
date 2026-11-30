@@ -84,7 +84,7 @@ index fd5a8fd..63ec961 100644
          connect(sink, &QVideoSink::videoFrameChanged, this, [this, uid, scaler](const QVideoFrame &frame) {
              const int i = byUid.value(uid, -1);
 diff --git a/native/scroller.h b/native/scroller.h
-index 4adb19d..51e4481 100644
+index 4adb19d..aa21989 100644
 --- a/native/scroller.h
 +++ b/native/scroller.h
 @@ -1,27 +1,32 @@
@@ -125,7 +125,7 @@ index 4adb19d..51e4481 100644
      bool moving() const { return mode != Idle; }
      void stop()
      {
-@@ -29,51 +34,58 @@ public:
+@@ -29,51 +34,64 @@ public:
          mode = Idle;
          velocity = 0;
          samples.clear();
@@ -145,12 +145,19 @@ index 4adb19d..51e4481 100644
 +            (event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier))) return false;
 +        const auto pixels = event->pixelDelta();
 +        const auto angle = event->angleDelta();
-+        const auto delta = pixels.isNull() ? angle : pixels;
++        const bool waylandFinger = phase == Qt::ScrollUpdate &&
++            event->source() == Qt::MouseEventSynthesizedBySystem;
++        const auto delta = waylandFinger || pixels.isNull() ? angle : pixels;
 +        if (!delta.y() && delta.x()) return false;
 +        if (bar->maximum() == bar->minimum()) return false;
-+        const double step = pixels.isNull()
++        const double wheelStep = pixels.isNull()
 +            ? -angle.y() / 120.0 * QApplication::wheelScrollLines() * bar->singleStep()
 +            : -double(pixels.y());
++        // Qt Wayland exposes the same finger motion rounded to pixels and
++        // in twelfths of a pixel. Use the latter throughout the drag so a
++        // subpixel frame never falls through to mouse-wheel scaling.
++        constexpr double fingerGain = 2.0;
++        const double step = waylandFinger ? -angle.y() * (fingerGain / 12.0) : wheelStep;
          const qint64 now = qint64(event->timestamp());
          if (phase == Qt::NoScrollPhase) {
              // A wheel: glide to the target, and keep adding to it while notches arrive.
@@ -191,7 +198,6 @@ index 4adb19d..51e4481 100644
 -            const auto kept = samples;
 -            stop();
 -            samples = kept;
-+        // Phased touchpad input already carries surface-pixel distances.
 +        timer.stop();
 +        mode = Idle;
 +        if (phase == Qt::ScrollMomentum) samples.clear();
@@ -207,7 +213,7 @@ index 4adb19d..51e4481 100644
          return true;
      }
  
-@@ -86,14 +98,16 @@ protected:
+@@ -86,14 +104,16 @@ protected:
      }
  
  private:
@@ -227,7 +233,7 @@ index 4adb19d..51e4481 100644
      bool driving = false;
      std::deque<std::pair<qint64, double>> samples;
  
-@@ -102,10 +116,12 @@ private:
+@@ -102,10 +122,12 @@ private:
      double fingerVelocity(qint64 now) const
      {
          double distance = 0;
@@ -244,7 +250,7 @@ index 4adb19d..51e4481 100644
          return span < 8 ? 0 : distance / span;
      }
  
-@@ -122,24 +138,57 @@ private:
+@@ -122,24 +144,57 @@ private:
      void tick()
      {
          const double dt = qBound(1.0, double(clock.restart()), 50.0);
