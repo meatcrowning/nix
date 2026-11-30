@@ -121,7 +121,7 @@ def option_list(game):
             result.append(dict(file=file, key=key, label=label, kind=kind, limits=limits, value=values[-1],
                                help={'INTERFACE_SCALING_PERCENTAGE': 'Used when interface grid fitting is disabled.',
                                      'POPULATION_CAP': 'Limits immigration. Births can continue above this cap.',
-                                     'STRICT_POPULATION_CAP': 'Also limits new pregnancies. Existing pregnancies and special arrivals can exceed it.'}.get(key, '')))
+                                     'STRICT_POPULATION_CAP': 'Also limits fortress births. Special arrivals can still exceed it.'}.get(key, '')))
     return result
 
 
