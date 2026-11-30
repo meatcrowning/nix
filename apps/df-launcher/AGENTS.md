@@ -75,6 +75,8 @@ Verify with `tools/manage-test.py`, `tools/saves-test.py`, `tools/capture-test.p
 `tools/steam-launch-test.py CAPTURE_BINARY GENERATED_DIRECT_GAME_SCRIPT`. The
 last harness replaces Steam with a scratch executable and refuses to run if
 that replacement fails.
+Run `lua tools/mod-profile-test.lua mod-profile.lua` with Lua 5.3+ for profile
+ID resolution; it mocks DFHack and never connects to the game.
 For the GUI's `--check`, use the root offscreen guard, scratch HOME/config/game,
 clear inherited Qt plugin paths/platform theme, and select Oxygen explicitly.
 Never launch Steam

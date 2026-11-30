@@ -36,7 +36,26 @@ local function apply(screen)
     for _, entry in ipairs(active.id) do
         if stock[entry.value] then enable(entry.value) end
     end
-    for _, id in ipairs(requested) do enable(id) end
+    for _, id in ipairs(requested) do
+        -- DF can rewrite an info.txt ID that contains filename characters.
+        -- Match the original metadata to the loaded entry instead of guessing
+        -- DF's sanitization rules or changing the launcher's saved selection.
+        local loaded_id = id
+        if not best[id] then
+            local metadata = require('script-manager').get_mod_info_metadata
+            for i, entry in ipairs(base.id) do
+                local dir = base.src_dir[i]
+                local info = metadata(dir, 'ID')
+                    or metadata(dfhack.filesystem.getBaseDir() .. dir, 'ID')
+                if info and info.ID == id then
+                    assert(loaded_id == id or loaded_id == entry.value,
+                        'ambiguous loaded mod ID: ' .. id)
+                    loaded_id = entry.value
+                end
+            end
+        end
+        enable(loaded_id)
+    end
 
     -- The game has already resolved numeric versions and parsed the mod metadata.
     local requires = {}
