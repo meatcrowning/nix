@@ -6,12 +6,18 @@ let
   # on x86_64. Widevine works on both: aarch64's widevine-cdm is the ChromeOS
   # CDM re-aligned for the Asahi kernel's 16K pages.
   isx86 = pkgs.stdenv.hostPlatform.isx86_64;
+  airVivaldi = "${config.home.homeDirectory}/.local/bin/vivaldi";
 in
 {
   home.file.".local/bin/vivaldi" = lib.mkIf (host == "air") {
     executable = true;
     text = ''
       #!${pkgs.runtimeShell}
+      # Plasma on book uses its default trackpad factor. Preserve the browser
+      # drag distance from the old 0.1 factor with Chromium's legacy 12x gain.
+      case ":''${XDG_CURRENT_DESKTOP:-}:" in
+        *:KDE:*) set -- --enable-features=WaylandUnscaledTouchpadScrolling:scroll_scaling_factor/1.2 "$@" ;;
+      esac
       exec ${config.home.profileDirectory}/bin/vivaldi "$@"
     '';
   };
@@ -23,7 +29,7 @@ in
       Type=Application
       Name=Vivaldi
       GenericName=Web Browser
-      Exec=${config.home.profileDirectory}/bin/vivaldi %U
+      Exec=${airVivaldi} %U
       Icon=vivaldi
       Terminal=false
       Categories=Network;WebBrowser;
@@ -33,11 +39,11 @@ in
 
       [Desktop Action new-window]
       Name=New Window
-      Exec=${config.home.profileDirectory}/bin/vivaldi --new-window
+      Exec=${airVivaldi} --new-window
 
       [Desktop Action new-private-window]
       Name=New Private Window
-      Exec=${config.home.profileDirectory}/bin/vivaldi --incognito
+      Exec=${airVivaldi} --incognito
     '';
   };
 
@@ -45,7 +51,7 @@ in
   # Redirect that ID without exposing a second browser in the application menu.
   xdg.desktopEntries."com.vivaldi.Vivaldi" = lib.mkIf (host == "air") {
     name = "Vivaldi";
-    exec = "${config.home.profileDirectory}/bin/vivaldi %U";
+    exec = "${airVivaldi} %U";
     icon = "vivaldi";
     noDisplay = true;
     terminal = false;
