@@ -10,6 +10,8 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
+#include <QSlider>
+#include <QHBoxLayout>
 #include <QVBoxLayout>
 #include <functional>
 
@@ -59,6 +61,23 @@ public:
                         field->setChecked(value == "YES");
                         fields.insert(key, [field] { return field->isChecked() ? "YES" : "NO"; });
                         widget = field;
+                    } else if (kind == "int" && key.endsWith("_VOLUME")) {
+                        auto *field = new QSlider(Qt::Horizontal);
+                        const auto limits = item.value("limits").toArray();
+                        field->setRange(limits[0].toInt(), limits[1].toInt());
+                        field->setValue(value.toInt());
+                        field->setAccessibleName(item.value("label").toString());
+                        auto *number = new QLabel(QString::number(field->value()));
+                        number->setMinimumWidth(number->fontMetrics().horizontalAdvance("255"));
+                        QObject::connect(field, &QSlider::valueChanged, number, [number](int value) {
+                            number->setText(QString::number(value));
+                        });
+                        widget = new QWidget;
+                        auto *row = new QHBoxLayout(widget);
+                        row->setContentsMargins(0, 0, 0, 0);
+                        row->addWidget(field, 1);
+                        row->addWidget(number);
+                        fields.insert(key, [field] { return QString::number(field->value()); });
                     } else if (kind == "int") {
                         auto *field = new QSpinBox;
                         const auto limits = item.value("limits").toArray();

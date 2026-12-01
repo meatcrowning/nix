@@ -40,7 +40,7 @@ os.utime(world,(seconds,seconds))
 (folder/'.ulnl-origin').write_text(json.dumps({'host':'book','world_mtime_ms':seconds*1000,'world_size':world.stat().st_size}))
 defaults=root/'game/data/init'
 defaults.mkdir(parents=True)
-(defaults/'init_default.txt').write_text('[FPS_CAP:100]\n[SOUND:YES]\n')
+(defaults/'init_default.txt').write_text('[FPS_CAP:100]\n[SOUND:YES]\n[MASTER_VOLUME:128]\n[MUSIC_VOLUME:64]\n[AMBIENCE_VOLUME:32]\n[SFX_VOLUME:255]\n[UI_VOLUME:0]\n')
 (defaults/'d_init_default.txt').write_text('[AUTOSAVE:SEMIANNUAL]\n')
 for folder, data in [('data/vanilla/vanilla_creatures', '[ID:vanilla_creatures]\n[NAME:Vanilla Creatures]\n[NUMERIC_VERSION:5317]'),
                      ('mods/example_mod', '[ID:example_mod]\n[NAME:Example Mod]\n[NUMERIC_VERSION:10]\n[STEAM_FILE_ID:123456789]')]:

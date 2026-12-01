@@ -55,6 +55,15 @@ int main(int argc, char **argv)
                         if (candidate->accessibleName() == "Enabled mods for selected save") mods = candidate;
                     if (qobject_cast<QSpinBox *>(widget)) ++spins;
                 }
+                static bool checkedExpansion = false;
+                if (tree && tree->topLevelItemCount() && !checkedExpansion) {
+                    auto *group = tree->topLevelItem(0);
+                    if (qEnvironmentVariable("DF_UI_TEST_PASS") == "2")
+                        Q_ASSERT(!group->isExpanded());
+                    checkedExpansion = true;
+                    group->setExpanded(true);
+                    tree->setCurrentItem(group->child(0));
+                }
                 bool ready = false;
                 if (window)
                     for (auto *action : window->findChildren<QAction *>())
@@ -72,6 +81,15 @@ int main(int argc, char **argv)
                 Q_ASSERT(tree->header()->sectionResizeMode(1) == QHeaderView::Interactive);
                 if (qEnvironmentVariable("DF_UI_TEST_PASS") == "2")
                     Q_ASSERT(tree->header()->sectionSize(1) == 273);
+                const auto sliders = window->findChildren<QSlider *>();
+                Q_ASSERT(sliders.size() == 5);
+                for (auto *slider : sliders) {
+                    Q_ASSERT(slider->minimum() == 0 && slider->maximum() == 255);
+                    if (slider->accessibleName() == "Master volume") {
+                        Q_ASSERT(slider->value() == 128);
+                        slider->setValue(200);
+                    }
+                }
                 tree->header()->resizeSection(1, 273);
                 QSettings widths("df-launcher", "launcher");
                 QTreeWidget restored;
@@ -191,6 +209,7 @@ int main(int argc, char **argv)
                             && edit->toPlainText().contains("Available saves: 1");
                     }
                 Q_ASSERT(worldDetails);
+                world->setExpanded(false);
                 poll->stop();
                 delete attempts;
                 puts("offscreen shared Workshop footer, focus painting, column persistence and save menus passed");

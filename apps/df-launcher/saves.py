@@ -259,7 +259,7 @@ if __name__ == '__main__':
         action = sys.argv[1] if len(sys.argv) > 1 else ''
         label = {'options': 'Could not save game options', 'options-list': 'Could not read game options',
                  'inspect': 'Could not read enabled mods'}.get(action,
-                 'Save sync unavailable; local saves preserved' if action in ('sync', 'export', 'receive', 'manifest')
+                 'Save sync unavailable; is your other computer on?' if action in ('sync', 'export', 'receive', 'manifest')
                  else 'Could not update saves')
-        print(f'{label}. {detail}', file=sys.stderr)
+        print(label if label.startswith('Save sync unavailable;') else f'{label}. {detail}', file=sys.stderr)
         sys.exit(1)

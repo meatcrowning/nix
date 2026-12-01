@@ -869,10 +869,22 @@ int main(int argc, char **argv)
                             qPrintable(item->toolTip(3)), qPrintable(item->text(5)));
         }
         for (auto it = groups.cbegin(); it != groups.cend(); ++it)
-            it.value()->setExpanded(expanded.value(it.key(), true));
-        if (selection || first)
-            saves->setCurrentItem(selection ? selection : first);
+            it.value()->setExpanded(expanded.value(it.key(),
+                settings.value("worldExpansion/" + QString::fromLatin1(it.key().toHex()), true).toBool()));
+        if (selection || first) {
+            auto *target = selection ? selection : first;
+            if (target->parent() && !target->parent()->isExpanded())
+                target = target->parent();
+            saves->setCurrentItem(target);
+        }
     };
+    const auto rememberExpansion = [&](QTreeWidgetItem *item) {
+        if (!item->parent())
+            settings.setValue("worldExpansion/" + QString::fromLatin1(item->data(0, Qt::UserRole + 1).toByteArray().toHex()),
+                              item->isExpanded());
+    };
+    QObject::connect(saves, &QTreeWidget::itemExpanded, &window, rememberExpansion);
+    QObject::connect(saves, &QTreeWidget::itemCollapsed, &window, rememberExpansion);
     QObject::connect(openSaves, &QAction::triggered, &window, [&] {
         QDir().mkpath(saveDirectory().path());
         QDesktopServices::openUrl(QUrl::fromLocalFile(saveDirectory().path()));
@@ -883,7 +895,7 @@ int main(int argc, char **argv)
             return;
         syncing = false;
         const auto message = QString::fromUtf8(sync->readAllStandardOutput() + sync->readAllStandardError()).trimmed();
-        syncStatus->setText(message.isEmpty() ? "Save sync unavailable; playing offline." : message);
+        syncStatus->setText(message.isEmpty() ? "Save sync unavailable; is your other computer on?" : message);
         syncStatus->setToolTip(syncStatus->text());
         refreshSaves();
         updateButtons();

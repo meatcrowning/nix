@@ -13,6 +13,8 @@ column displays only `top` or `air`, using `.ulnl-origin` and falling back to th
 local host for untagged saves. Column visibility persists and is controlled by
 the Columns menu or header context menu. Header sections use Interactive resizing
 and persist their widths in `saveColumns`; do not auto-size them on refresh.
+World expansion persists by world identity in `worldExpansion`, across refreshes
+and launches. Volume controls use native sliders with the original 0–255 range.
 
 The Steam overlay checkbox defaults off and persists. Enabled launches use
 `steam -silent -applaunch 975370`; Steam must own the game process for presence
