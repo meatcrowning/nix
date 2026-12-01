@@ -1,34 +1,33 @@
 --@ module = true
--- Preserve the native fortress-name paint, shortening its left edge to leave
--- room for four toolbar buttons. No controls or input regions live in this box.
-function shrink_namebar(screen, width, init, graphics)
-    local corners={[init.texpos_border_sw]=true}
-    if graphics then
-        for style=0,3 do for row=0,2 do
-            corners[graphics.texpos_border_bottom_left[style][row]]=true
-        end end
-    end
-    corners[0]=nil
-    local left, right
+-- The native HUD is one shared frame, including controls. Shorten only its
+-- left edge and shift the name into the following blank columns; leave all
+-- population, stocks and time cells in their original positions.
+function shrink_namebar(screen, width)
+    local left
     for x=13,19 do
-        local pen=screen.readTile(x,3)
-        if pen and corners[pen.tile] then left=x;break end
+        local corner=screen.readTile(x,3)
+        local edge=screen.readTile(x+1,3)
+        local next_edge=screen.readTile(x+2,3)
+        if corner and corner.tile and edge and edge.tile and next_edge and
+                corner.tile~=0 and edge.tile~=0 and corner.tile~=edge.tile and
+                next_edge.tile==edge.tile then left=x;break end
     end
-    if not left or left>=20 then return end
-    local bottom=screen.readTile(left+1,3)
-    if not bottom or not bottom.tile or bottom.tile==0 then return end
-    for x=left+2,width-1 do
-        local pen=screen.readTile(x,3)
-        if not pen or pen.tile~=bottom.tile then right=x;break end
-    end
-    if not right or right<28 then return end
-    -- Only the text-only name box is eligible. Leave other HUD boxes and
-    -- textured controls in their native positions if a future layout changes.
-    for y=0,2 do for x=left+1,right-1 do
-        local pen=screen.readTile(x,y)
-        if not pen or (pen.tile~=0 and pen.tile~=init.texpos_border_interior) then return end
-    end end
+    if not left then return end
+    local sample=screen.readTile(left+2,0)
+    if not sample or not sample.tile or sample.tile==0 then return end
     local shift=20-left
+    local blank, seen_text, right=0,false,nil
+    for x=left+1,math.min(width-1,left+64) do
+        local empty=true
+        for y=0,2 do
+            local pen=screen.readTile(x,y)
+            if not pen or pen.tile~=sample.tile then return end
+            if pen.ch and pen.ch>32 then empty=false;seen_text=true end
+        end
+        blank=empty and seen_text and blank+1 or 0
+        if blank>=shift+1 then right=x+1;break end
+    end
+    if not right then return end
     local saved={}
     for y=0,3 do
         saved[y]={}
@@ -37,19 +36,5 @@ function shrink_namebar(screen, width, init, graphics)
     for y=0,3 do
         for x=left,19 do screen.paintTile({ch=0,fg=0,bg=0,tile=0},x,y) end
         for x=20,right-1 do screen.paintTile(saved[y][x-shift],x,y) end
-        -- Preserve an honest indication when a long name no longer fits.
-        if y<3 then
-            local clipped=false
-            for x=right-shift,right-1 do
-                local ch=saved[y][x] and saved[y][x].ch or 0
-                if ch~=0 and ch~=32 then clipped=true end
-            end
-            if clipped then
-                for x=right-3,right-1 do
-                    local original=saved[y][x-shift]
-                    screen.paintTile({ch=46,fg=original.fg,bg=original.bg,tile=init.texpos_border_interior},x,y)
-                end
-            end
-        end
     end
 end

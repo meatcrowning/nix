@@ -64,28 +64,10 @@ dfhack.onStateChange.ulnl_speech_clock = function(code)
     if code == SC_PAUSED or code == SC_UNPAUSED then speech_time() end
 end
 function scan_once(force)]])
-        source = replace(source, 'state.speech_turn=emitted.turns and emitted.turns[1]\n            state.speech_until=dfhack.getTickCount()+4000', [[
-            state.speech_queue=state.speech_queue or {}
-            for _,turn in ipairs(emitted.turns or {}) do
-                state.speech_queue[#state.speech_queue+1]=turn
-            end
-            if not state.speech_turn then
-                state.speech_turn=table.remove(state.speech_queue,1)
-                state.speech_until=speech_time()+4000
-            end]])
-        source = replace(source, [[function speech_bubble()
-    if not state.speech_turn or not state.enabled or game_paused() then return end
-    if dfhack.getTickCount()<state.speech_until then return state.speech_turn end
-    state.speech_turn=nil
-end]], [[function speech_bubble()
-    if not state.enabled then return end
-    if not state.speech_turn or speech_time()>=state.speech_until then
-        state.speech_turn=table.remove(state.speech_queue or {},1)
-        state.speech_until=speech_time()+4000
-    end
-    return state.speech_turn
-end]])
-        source = source:gsub('state%.speech_turn=nil', 'state.speech_turn=nil;state.speech_queue={}')
+        source = replace(source, 'state.speech_until=dfhack.getTickCount()+4000',
+            'state.speech_until=speech_time()+4000')
+        source = replace(source, 'not state.enabled or game_paused() then return end', 'not state.enabled then return end')
+        source = replace(source, 'if dfhack.getTickCount()<state.speech_until then', 'if speech_time()<state.speech_until then')
         source = replace(source, "auto_start=c.auto_start~=false,generation_mode='procedural'}",
             "auto_start=c.auto_start~=false,generation_mode='procedural',ui_frame=c.ui_frame,ui_expanded=c.ui_expanded==true}")
         source = replace(source, 'function TalkScreen:init()', [[function TalkScreen:init()
@@ -130,49 +112,28 @@ end]])
         source = replace(source, '    HeraldButton.super.render(self, dc)',
             "    reqscript('internal/df-launcher/toolbar').shrink_namebar(dfhack.screen,df.global.gps.dimx,df.global.init,df.global.gps.graphical_interface)\n    HeraldButton.super.render(self, dc)")
     elseif name == 'detailed_weather' then
-        source = replace(source, 'self.frame.w, self.frame.h = tile.widest + 2, #tile.wrapped + 2', [=[
-    self.frame.w, self.frame.h = tile.widest + 2, #tile.wrapped + 2
-    -- The minimap is one anchored texture at the top right. Follow its actual
-    -- bottom instead of assuming a fixed UI scale or minimap height.
-    local gps = df.global.gps
-    local right, bottom = gps.dimx-1, 0
-    local anchors = gps.screentexpos_anchored
-    local texture = anchors and anchors[right*gps.dimy]
-    if texture and texture ~= 0 then
-        while bottom+1 < gps.dimy and anchors[right*gps.dimy+bottom+1] == texture do bottom=bottom+1 end
-    else
-        bottom=13
-    end
-    local minimap_bottom=bottom
-    -- Petitions use a native 3x3 status light, with text alongside it.
-    -- Match its actual rendered tiles so dismissed notices reserve no space.
-    local petitions = gps.graphical_interface.texpos_petitions_light
-    local notice_tiles = {}
-    for x=0,2 do
-        for y=0,2 do
-            local tile = petitions[x][y]
-            if tile > 0 then notice_tiles[tile] = true end
-        end
-    end
-    local function notice_bottom(layer)
-        if not layer then return end
-        for x=math.max(0, right-1-self.frame.w),right-2 do
-            for y=bottom+1,gps.dimy-1 do
-                if notice_tiles[layer[x*gps.dimy+y]] then bottom=math.max(bottom,y) end
-            end
-        end
-    end
-    notice_bottom(gps.screentexpos)
-    notice_bottom(gps.screentexpos_lower)
-    notice_bottom(anchors)
-    if gps.top_in_use then
-        notice_bottom(gps.screentexpos_top)
-        notice_bottom(gps.screentexpos_top_lower)
-        notice_bottom(gps.screentexpos_top_anchored)
-    end
-    self.frame.l, self.frame.b = nil, nil
-    self.frame.r, self.frame.t = 2, math.max(minimap_bottom+3,bottom+1)
-    self:updateLayout()]=])
+        -- Keep the original plain_map()/hovered_tile() visibility policy. Draw
+        -- environmental lines inside the native hover box, never in a panel.
+        local first=assert(source:find('function TilePanelOverlay:onRenderFrame(dc, rect)',1,true))
+        local last=assert(source:find('function TilePanelOverlay:onRenderBody(dc)',first,true))
+        source=source:sub(1,first-1)..[[function TilePanelOverlay:onRenderFrame(dc, rect)
+    self.shown=nil
+end
+
+]]..source:sub(last)
+        source=replace(source, 'if not tile or #tile.spatter == 0 then return end',
+            'if not tile then return end')
+        source=replace(source, 'tile_info = TileInfoOverlay, tile_panel = TilePanelOverlay',
+            'tile_info = TileInfoOverlay')
+        source=replace(source, [[desc = 'Names fallen fruit and seeds as spatter in the game\'s hover box.',]],
+            [[desc = 'Environmental details and fallen fruit names inside the native tile-hover box.',]])
+        source=replace(source, '    if self.box_left then rename_spatter(dc, tile.spatter, self.box_left, self.box_last) end', [[
+    if self.box_left then
+        rename_spatter(dc, tile.spatter, self.box_left, self.box_last)
+        reqscript('internal/df-launcher/hover-details').extend_hover(
+            dfhack.screen,dc.width,dc.height,self.box_left,self.box_last,tile.lines)
+    end]])
+
     end
     return source
 end

@@ -1,30 +1,26 @@
--- Scratch framebuffer only; never reads or paints the live screen.
-local env={}
-setmetatable(env,{__index=_G})
+-- Scratch framebuffer only; native-mod texture IDs deliberately differ from init.
+local env=setmetatable({}, {__index=_G})
 assert(loadfile('apps/df-launcher/shims/toolbar.lua','t',env))()
-local init={texpos_border_sw=4,texpos_border_interior=9}
-local cells={}
-local writes=0
+local cells,writes={},0
 local function put(x,y,pen) cells[x*10+y]=pen end
 for x=0,79 do for y=0,9 do put(x,y,{tile=0,ch=0,fg=7,bg=0}) end end
 for y=0,2 do
-    put(16,y,{tile=7,ch=0,fg=7,bg=0})
-    for x=17,53 do put(x,y,{tile=9,ch=65+(x%26),fg=7,bg=0}) end
-    put(54,y,{tile=8,ch=0,fg=7,bg=0})
+    put(16,y,{tile=76746,ch=0,fg=7,bg=0})
+    for x=17,78 do put(x,y,{tile=76685,ch=0,fg=7,bg=0}) end
+    for x=18,29 do put(x,y,{tile=76685,ch=65+(x%26),fg=7,bg=0}) end
 end
-put(16,3,{tile=4,ch=0,fg=7,bg=0})
-for x=17,53 do put(x,3,{tile=5,ch=0,fg=7,bg=0}) end
-put(54,3,{tile=6,ch=0,fg=7,bg=0})
-local below=cells[20*10+4]
+put(38,0,{tile=76685,ch=80,fg=7,bg=0}) -- population, in the same shared HUD frame
+put(42,1,{tile=123456,ch=0,fg=7,bg=0}) -- textured control: must never move
+put(16,3,{tile=76748,ch=0,fg=7,bg=0})
+for x=17,78 do put(x,3,{tile=76749,ch=0,fg=7,bg=0}) end
+local population,control=cells[38*10],cells[42*10+1]
+local first_letter,last_letter=cells[18*10],cells[29*10]
 local screen={readTile=function(x,y) return cells[x*10+y] end,
-    paintTile=function(pen,x,y) assert(x>=16 and x<54 and y>=0 and y<=3);writes=writes+1;put(x,y,pen) end}
-local first_letter=cells[17*10]
-env.shrink_namebar(screen,80,init)
-assert(cells[20*10].tile==7 and cells[21*10]==first_letter)
-assert(cells[20*10+3].tile==4 and cells[54*10+3].tile==6)
-assert(cells[53*10].ch==46 and cells[16*10].tile==0)
-assert(cells[20*10+4]==below)
+    paintTile=function(pen,x,y) assert(x>=16 and x<35 and y>=0 and y<=3);writes=writes+1;put(x,y,pen) end}
+env.shrink_namebar(screen,80)
+assert(cells[20*10].tile==76746 and cells[22*10]==first_letter and cells[33*10]==last_letter)
+assert(cells[20*10+3].tile==76748 and cells[16*10].tile==0)
+assert(cells[38*10]==population and cells[42*10+1]==control)
 local count=writes
-env.shrink_namebar(screen,80,init)
-assert(writes==count) -- no repeated shifting within a frame
-print('Native header shortening, clipping and framebuffer bounds passed')
+env.shrink_namebar(screen,80);assert(writes==count)
+print('Modded native header shortening and unchanged HUD controls passed')

@@ -61,6 +61,7 @@ with tempfile.TemporaryDirectory(prefix="df-ambience-capture-") as temporary:
             for installed, owned in (
                 ("internal/df-launcher/ui-policy.lua", "ui-policy.lua"),
                 ("internal/df-launcher/toolbar.lua", "toolbar.lua"),
+                ("internal/df-launcher/hover-details.lua", "hover-details.lua"),
                 ("herald-button.lua", "herald-button-ui.lua"),
                 ("dwarf-talk.lua", "dwarf-talk-ui.lua"),
                 ("dwarf-talk-launcher.lua", "dwarf-talk-launcher-ui.lua"),

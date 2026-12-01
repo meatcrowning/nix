@@ -122,11 +122,14 @@ URL handler and never fall through to Steam. Never run this harness without
 that wrapper.
 
 `shims/ui-policy.lua` loads Workshop scripts without editing their files. It owns
-DwarfTalk pause-aware bubble lifetime (four seconds per queued conversation
-turn), its native text bubble frame, and Detailed Weather placement below the minimap beside the elevation
-meter. The toolbar order is announcements, DFHack, DwarfTalk, Herald; versioned
-positions migrate the old shared/stacked slots. `shims/toolbar.lua` shortens the
-native fortress-name box to make room, preserving its paint and right edge.
+DwarfTalk's pause-aware four-second first-turn bubble and native text frame.
+Environmental details extend the native tile-hover box through
+`detailed_weather.tile_info`, using its existing plain-map and hovered-tile
+visibility gates; the old `tile_panel` is no longer registered. The extension
+inherits the native frame and adds no detached box. The toolbar order is
+announcements, DFHack, DwarfTalk, Herald; versioned positions migrate old slots.
+`shims/toolbar.lua` detects the rendered frame's texture pattern, shifts only
+its left edge and fortress-name text, and preserves all other HUD cells.
 The journal saves its frame to DwarfTalk settings on close and restores it
 through the existing screen-bounds clamp. Lazy module environments defer
 active-world script loads until overlay discovery after the world paths exist. Preserve Workshop source
@@ -134,5 +137,7 @@ identity for auto-start checks and both pause callbacks for speech lifetime.
 Capture installs the wrappers on both hosts at next launch. Verify with
 `lua apps/df-launcher/tools/ui-policy-test.lua WORKSHOP_CONTENT_975370` from the
 repository root; `lua apps/df-launcher/tools/toolbar-test.lua` checks header
-painting against a scratch framebuffer. Workshop source changes
+painting against a scratch framebuffer;
+`lua apps/df-launcher/tools/hover-details-test.lua` verifies native tooltip
+extension and bounds. Workshop source changes
 that invalidate a replacement fail explicitly rather than silently dropping it.
