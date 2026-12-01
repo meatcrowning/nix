@@ -19,30 +19,39 @@ local function capture(screen,width,height,text_left,last)
     if not text_left or not last or last<4 then return end
     local inside=screen.readTile(text_left,last)
     if not inside then return end
-    local bottom,edge,top
+    local bottom,edge,top,left,right
+    -- Repainted spatter text uses DFHack's plain background, while native
+    -- padding keeps the themed texture. Only corners identify a frame edge.
     for y=last+1,math.min(height-1,last+4) do
         local p,q=screen.readTile(text_left,y),screen.readTile(text_left+1,y)
-        if p and p.tile and p.tile~=0 and p.tile~=inside.tile and q and q.tile==p.tile then
-            bottom,edge=y,p;break
+        if p and p.tile and p.tile~=0 and q and q.tile==p.tile then
+            local l,r
+            for x=text_left-1,0,-1 do
+                local v=screen.readTile(x,y)
+                if not v or not v.tile or v.tile==0 then break end
+                if v.tile~=p.tile then l=x;break end
+            end
+            for x=text_left+1,width-1 do
+                local v=screen.readTile(x,y)
+                if not v or not v.tile or v.tile==0 then break end
+                if v.tile~=p.tile then r=x;break end
+            end
+            if l and r and r-l>=8 then
+                local ls,rs=screen.readTile(l,last),screen.readTile(r,last)
+                if ls and rs and screen.readTile(l,y).tile~=ls.tile and
+                        screen.readTile(r,y).tile~=rs.tile then
+                    bottom,edge,left,right=y,p,l,r;break
+                end
+            end
         end
     end
+    if not bottom then return end
+    local ls,rs=screen.readTile(left,last),screen.readTile(right,last)
     for y=last-1,3,-1 do
-        local p=screen.readTile(text_left,y)
-        if p and p.tile~=inside.tile then top=y;break end
+        local l,r=screen.readTile(left,y),screen.readTile(right,y)
+        if l and r and l.tile~=ls.tile and r.tile~=rs.tile then top=y;break end
     end
-    if not top or top>7 or not bottom then return end
-    local left,right
-    for x=text_left-1,0,-1 do
-        local p=screen.readTile(x,bottom)
-        if not p or not p.tile or p.tile==0 then return end
-        if p.tile~=edge.tile then left=x;break end
-    end
-    for x=text_left+1,width-1 do
-        local p=screen.readTile(x,bottom)
-        if not p or not p.tile or p.tile==0 then return end
-        if p.tile~=edge.tile then right=x;break end
-    end
-    if not left or not right or right-left<8 then return end
+    if not top or top>7 then return end
     local names={}
     for y=top+1,last do
         local chars={}

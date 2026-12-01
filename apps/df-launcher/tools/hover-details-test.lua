@@ -83,3 +83,15 @@ for _,count in ipairs{20,2,22,1} do
     assert(out[46*40+(cache.bounds.bottom-1)].ch==0) -- bottom padding
 end
 print('Consecutive tall/short native frames and vertical padding passed')
+
+-- Spatter renaming paints plain text cells over a themed native background.
+-- Neither the blank padding nor that texture transition is a frame border.
+native_rows(2)
+put(46,5,899,65);put(46,6,899,66)
+out={}
+cache,drawn=env.render_hover(screen,80,40,46,6,{'12 C'},4,cache,fallback)
+assert(drawn and cache.bounds.top==3 and cache.bounds.bottom==9)
+assert(out[44*40+3].tile==1006 and out[44*40+9].tile==1001)
+assert(out[46*40+4].ch==0 and out[46*40+5].ch==65)
+assert(out[46*40+6].ch==66 and out[46*40+7].ch==49)
+print('Mixed native/spatter backgrounds retain one padding row passed')
