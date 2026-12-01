@@ -1,5 +1,20 @@
 -- Offline harness: real Workshop source is parsed, never connected to DF.
-local policy = dofile('apps/df-launcher/shims/ui-policy.lua')
+local helper_env=setmetatable({}, {__index=_G})
+assert(loadfile('apps/df-launcher/shims/ui-policy.lua','t',helper_env))()
+-- DFHack reqscript returns the script environment, not the chunk return value.
+local policy = assert(helper_env.ui_policy)
+for _,name in ipairs{'dwarf-talk','dwarf-talk-launcher','detailed_weather'} do
+    local received
+    local env={reqscript=function(module)
+        assert(module=='internal/df-launcher/ui-policy')
+        return {ui_policy={load=function(actual,caller,...)
+            assert(actual==name and caller~=helper_env)
+            received={...}
+        end}}
+    end}
+    assert(loadfile('apps/df-launcher/shims/'..name..'-ui.lua','t',env))('probe')
+    assert(received[1]=='probe')
+end
 local root = assert(arg[1], 'Workshop content directory required')
 local function patched(name, path)
     local f=assert(io.open(root..'/'..path)); local s=f:read('*a'):gsub('\r\n','\n'); f:close()

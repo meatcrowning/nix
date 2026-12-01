@@ -2,6 +2,7 @@
 -- Load Workshop code in the caller's DFHack script environment. Keep Workshop
 -- files untouched so Steam updates and both hosts use the same local policies.
 local P = {}
+ui_policy = P
 function P.load(name, env, ...)
     local own = dfhack.getDFPath() .. '/dfhack-config/scripts/' .. name .. '.lua'
     for _, dir in ipairs(dfhack.internal.getScriptPaths()) do
