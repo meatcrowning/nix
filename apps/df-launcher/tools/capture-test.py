@@ -220,3 +220,23 @@ with tempfile.TemporaryDirectory(prefix="df-ambience-capture-") as temporary:
         else:
             assert recorded["env"]["DF_LAUNCHER_MOD_PROFILE"] == str(run / "mods.json")
     print("Steam handoff, save/world selection, overlay preservation and error completion passed")
+
+    # Both controllers must survive composition, including an overlay preload.
+    classic = library.with_name('classic-music.so')
+    classic.write_bytes(library.read_bytes())
+    work = root / 'classic-music'
+    work.mkdir()
+    (work / 'dfhack-config').mkdir()
+    run = work / 'run'
+    run.mkdir()
+    environment = dict(os.environ, HOME=str(home), LD_PRELOAD=str(renderer))
+    for key in ('DF_AMBIENCE_FIX', 'DF_CLASSIC_MUSIC_STATE'):
+        environment.pop(key, None)
+    result = subprocess.run([str(binary), '--capture-game', str(run), sys.executable, str(child)],
+                            cwd=work, env=environment, capture_output=True, text=True, check=True)
+    recorded = json.loads(result.stdout)
+    assert recorded['LD_PRELOAD'] == f'{library}:{classic}:{renderer}'
+    assert recorded['DF_CLASSIC_MUSIC_STATE'] == str(run / 'classic-music-state.txt')
+    assert (work / 'dfhack-config/scripts/df-launcher-classic-music.lua').read_text() == (
+        Path(__file__).parent.parent / 'classic-music.lua').read_text()
+    print('classic music, ambience and overlay preload composition passed')

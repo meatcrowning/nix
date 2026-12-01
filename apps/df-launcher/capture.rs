@@ -141,6 +141,20 @@ fn capture_game(run: &Path, program: OsString, args: impl Iterator<Item = OsStri
         command.env_remove("DISABLE_VK_LAYER_VALVE_steam_overlay_1");
     }
     command.env("LD_PRELOAD", &game_preload);
+    let classic = env::var_os("HOME").map(PathBuf::from)
+        .map(|home| home.join(".local/share/df-launcher/classic-music.so"));
+    if let Some(classic) = classic.filter(|path| path.is_file()) {
+        install_launcher_script("df-launcher-classic-music", include_str!("classic-music.lua"))?;
+        let mut preload = classic.into_os_string();
+        if !game_preload.is_empty() {
+            preload.push(":");
+            preload.push(&game_preload);
+        }
+        game_preload = preload.to_string_lossy().into_owned();
+        command.env("LD_PRELOAD", &game_preload);
+        command.env("DF_CLASSIC_MUSIC_STATE", run.join("classic-music-state.txt"));
+        writeln!(report, "Classic music controller preload: {preload:?}")?;
+    }
     let ambience = env::var_os("HOME").map(PathBuf::from)
         .map(|home| home.join(".local/share/df-launcher/ambience.so"));
     if env::var_os("DF_AMBIENCE_FIX").as_deref() != Some(OsStr::new("0")) {
