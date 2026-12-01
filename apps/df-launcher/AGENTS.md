@@ -127,8 +127,10 @@ DwarfTalk's pause-aware four-second first-turn bubble and native text frame.
 and hovered-tile gates control visibility independently of the native tooltip:
 show environmental lines immediately, retaining native names/style for the same
 tile when available. Missing native frame detection must never suppress details.
-The old `tile_panel` is no longer registered. Cache native capture/wrapping at
-the mod's refresh cadence; painting stays per-frame. The combined box replaces
+The old `tile_panel` is no longer registered. Read native tooltip geometry and
+text every frame, including tall item lists;
+environmental computation retains the mod's refresh cadence. Keep a blank row
+above and below the combined text. The combined box replaces
 an overlapping native minimap image, as DF's own tooltip does. The toolbar order is
 announcements, DFHack, DwarfTalk, Herald; versioned positions migrate old slots.
 `shims/toolbar.lua` detects the rendered frame's texture pattern, shifts only

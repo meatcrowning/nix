@@ -80,14 +80,14 @@ local function default_style()
         t=f.t_frame_pen or f.h_frame_pen or f.frame_pen,b=f.b_frame_pen or f.h_frame_pen or f.frame_pen,
         bg={ch=32,fg=7,bg=0}}
 end
-function render_hover(screen,width,height,text_left,last,lines,key,cache,fallback,refresh)
+function render_hover(screen,width,height,text_left,last,lines,key,cache,fallback)
     if #lines==0 or width<12 or height<10 then return cache,false end
     cache=cache or {}
     if cache.key~=key then cache.names={};cache.key=key end
     -- Text capture is deliberately independent of border texture matching:
     -- interface mods can replace the native nine-slice paint.
-    local native=refresh~=false and capture(screen,width,height,text_left,last) or nil
-    if refresh~=false and not native and text_left and last then
+    local native=capture(screen,width,height,text_left,last)
+    if not native and text_left and last then
         local names,first={},nil
         for y=3,last do
             local chars={}
@@ -99,7 +99,7 @@ function render_hover(screen,width,height,text_left,last,lines,key,cache,fallbac
             if text~='' then first=first or y;names[#names+1]=text end
         end
         if first and first<=8 then
-            native={left=math.max(0,text_left-2),right=hud_right(screen,width),top=first-1,names=names,style=cache.style}
+            native={left=math.max(0,text_left-2),right=hud_right(screen,width),top=math.max(3,first-2),names=names,style=cache.style}
         end
     end
     if native then
@@ -117,7 +117,7 @@ function render_hover(screen,width,height,text_left,last,lines,key,cache,fallbac
     local right=math.min(width-1,cache.right_gap and width-cache.right_gap or cache.default_right)
     box_width=math.min(box_width,right+1)
     local left=right-box_width+1
-    local top=cache.top or 4
+    local top=math.min(cache.top or 4,height-5)
     if cache.lines~=lines or cache.render_names~=cache.names or cache.wrap_width~=box_width then
         local merged={}
         for _,name in ipairs(cache.names or {}) do merged[#merged+1]=name end
@@ -128,9 +128,9 @@ function render_hover(screen,width,height,text_left,last,lines,key,cache,fallbac
         cache.lines,cache.render_names,cache.wrap_width=lines,cache.names,box_width
     end
     local pieces=cache.pieces
-    local count=math.min(#pieces,height-top-2)
+    local count=math.min(#pieces,height-top-4)
     if count<#pieces then pieces[count]=pieces[count]:sub(1,box_width-7)..'...' end
-    local bottom=top+count+1
+    local bottom=top+count+3
     local style=cache.style or fallback or default_style()
     cache.style=style
     for y=top+1,bottom-1 do
@@ -144,7 +144,7 @@ function render_hover(screen,width,height,text_left,last,lines,key,cache,fallbac
         for i=1,#pieces[n] do
             -- A texture in this pen replaces the glyph in graphics mode.
             screen.paintTile({ch=pieces[n]:byte(i),
-                fg=style.bg.fg,bg=style.bg.bg,bold=style.bg.bold},left+1+i,top+n)
+                fg=style.bg.fg,bg=style.bg.bg,bold=style.bg.bold},left+1+i,top+1+n)
         end
     end
     cache.bounds={left=left,right=right,top=top,bottom=bottom}

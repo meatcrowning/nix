@@ -112,9 +112,18 @@ hover_env.TileInfoOverlay.onRenderFrame(widget,{width=80,height=40})
 assert(hovered==0 and calls==0)
 plain=true;hover_env.TileInfoOverlay.onRenderFrame(widget,{width=80,height=40})
 assert(hovered==1 and calls==1) -- no native tooltip: details still render
-native=true;widget.next_find=nil
+native=true;widget.next_find=250
 hover_env.TileInfoOverlay.onRenderFrame(widget,{width=80,height=40})
-assert(calls==2)
+assert(calls==2 and widget.box_left==46 and widget.box_last==5)
 plain=false;hover_env.TileInfoOverlay.onRenderFrame(widget,{width=80,height=40})
 assert(calls==2) -- other windows/panels still suppress the combined box
 print('Workshop startup, first-turn pause timer, journal geometry and hover visibility passed')
+
+-- Native item lists can extend beyond the original 14-row spatter scan.
+local scan=assert(weather:match('(local function find_hover_box.-)\n\n%-%- The text'))
+local scan_env={HOVER_TOP=3,HOVER_SEARCH_ROWS=14,math=math,
+    df={global={gps={dimy=40}}},
+    row_text_start=function(y) if y>=5 and y<=24 then return 46 end end}
+local find_box=assert(load(scan..'\nreturn find_hover_box', 'tall-hover', 't', scan_env))()
+local left,last=find_box(80)
+assert(left==46 and last==24)
