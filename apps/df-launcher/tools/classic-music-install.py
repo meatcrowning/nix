@@ -14,14 +14,16 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from manage import mod_list
 from saves import game_running, save_root, folders
 
-MOD = 'classic_df_music'
-MODULE_PATH = 'data/installed_mods/classic_df_music (1)'
+MOD = 'ulnl_classic_music'
+LEGACY_MOD = 'classic_df_music'  # DF reserves the classic* identifier prefix.
+MODULE_PATH = 'data/installed_mods/ulnl_classic_music (1)'
 
 
 def find_vectors(blob):
@@ -106,8 +108,13 @@ def inject(source, target):
             start, end, fields = found
             if MOD in fields[0]:
                 raise RuntimeError('Classic DF Music is already present.')
-            for values, value in zip(fields, (MOD, 1, 1, MODULE_PATH, 'Classic DF Music', '1.0')):
-                values.append(value)
+            if LEGACY_MOD in fields[0]:
+                index = fields[0].index(LEGACY_MOD)
+                fields[0][index] = MOD
+                fields[3][index] = MODULE_PATH
+            else:
+                for values, value in zip(fields, (MOD, 1, 1, MODULE_PATH, 'Classic DF Music', '1.0')):
+                    values.append(value)
             blob[offset+start:offset+end] = encode(fields)
             for i in range(0, len(blob), 20000):
                 compressed = zlib.compress(blob[i:i+20000])
@@ -120,7 +127,13 @@ def inject(source, target):
         else:
             raise RuntimeError('Module vectors not found.')
     before, after = mod_list(source), mod_list(target)
-    if after[:-1] != before or after[-1]['id'] != MOD:
+    expected = [dict(entry) for entry in before]
+    legacy = next((entry for entry in expected if entry['id'] == LEGACY_MOD), None)
+    if legacy:
+        legacy['id'] = MOD
+    else:
+        expected.append(dict(id=MOD, name='Classic DF Music', version=1, vanilla=False))
+    if after != expected:
         raise RuntimeError('Save module validation failed.')
 
 
@@ -130,7 +143,7 @@ def install(save, backups):
     if any(entry['id'] == MOD for entry in mod_list(save / 'world.sav')):
         print('Already installed:', save.name)
         return
-    backup = backups / ('classic-music-' + save.name)
+    backup = backups / ('classic-music-' + save.name + '-' + str(time.time_ns()))
     if backup.exists():
         raise RuntimeError('Backup already exists; refusing to overwrite it: ' + str(backup))
     backups.mkdir(parents=True, exist_ok=True)

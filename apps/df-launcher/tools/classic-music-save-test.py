@@ -10,6 +10,10 @@ import zlib
 spec = importlib.util.spec_from_file_location('classic_install', Path(__file__).with_name('classic-music-install.py'))
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
+info = (Path(__file__).parents[1] / 'classic-music/info.txt').read_text()
+assert '[ID:' + m.MOD + ']' in info
+assert not m.MOD.startswith(('classic', 'vanilla'))
+assert m.MOD in m.MODULE_PATH
 
 
 def raw(path):
@@ -55,5 +59,11 @@ with tempfile.TemporaryDirectory() as d:
         a, b, updated = m.find_vectors(after)
         assert header == header2 and a == start
         assert before[:start] == after[:a] and before[end:] == after[b:]
-        assert all(new[:-1] == old for old, new in zip(fields, updated))
+        if m.LEGACY_MOD in fields[0]:
+            index = fields[0].index(m.LEGACY_MOD)
+            fields[0][index] = m.MOD
+            fields[3][index] = m.MODULE_PATH
+            assert fields == updated
+        else:
+            assert all(new[:-1] == old for old, new in zip(fields, updated))
     print('save injection: split vectors, duplicate rejection and byte-exact preservation outside metadata passed')

@@ -5,7 +5,7 @@ local current = {kind='viewscreen_titlest'}
 local env = setmetatable({os=setmetatable({getenv=function(key)
     if key=='DF_CLASSIC_MUSIC_STATE' then return path end
 end},{__index=os})}, {__index=_G})
-local df={global={world={object_loader={object_load_order_id={{value='classic_df_music'}}}},gamemode=0},game_mode={DWARF=0}}
+local df={global={world={object_loader={object_load_order_id={{value='ulnl_classic_music'}}}},gamemode=0},game_mode={DWARF=0}}
 for _,name in ipairs{'viewscreen_titlest','viewscreen_new_regionst','viewscreen_legendsst',
         'viewscreen_export_graphical_mapst','viewscreen_dwarfmodest','viewscreen_choose_start_sitest',
         'viewscreen_setupdwarfgamest','viewscreen_setupadventurest','viewscreen_dungeonmodest',
@@ -19,7 +19,7 @@ env.dfhack={isWorldLoaded=function() return world_loaded end,isMapLoaded=functio
 assert(loadfile(source,'t',env))()
 local function expect(kind,mode,parent)
     current={kind=kind,parent=parent}
-    env.dfhack.onStateChange.classic_df_music()
+    env.dfhack.onStateChange.ulnl_classic_music()
     local f=assert(io.open(path));assert(f:read('*n')==mode,kind);f:close()
 end
 expect('viewscreen_titlest',101)

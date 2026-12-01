@@ -1,7 +1,7 @@
 -- A run-local observer for classic-music.so; no external player or audio IPC.
 local path = os.getenv('DF_CLASSIC_MUSIC_STATE')
 if not path then return end
-local MOD = 'classic_df_music'
+local MOD = 'ulnl_classic_music'
 local DISABLED, SILENT, TITLE, FORTRESS = -2, -1, 101, 102
 local initial = true
 local profile = os.getenv('DF_LAUNCHER_MOD_PROFILE')
@@ -60,5 +60,5 @@ local function poll()
     publish()
     dfhack.timeout(1, 'frames', poll)
 end
-dfhack.onStateChange.classic_df_music = function() publish() end
+dfhack.onStateChange.ulnl_classic_music = function() publish() end
 poll()

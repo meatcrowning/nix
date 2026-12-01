@@ -21,7 +21,7 @@ let
   };
   classicMusic = x86.stdenv.mkDerivation {
     pname = "df-classic-music";
-    version = "53.17-1";
+    version = "53.17-2";
     src = ../../apps/df-launcher/classic-music.c;
     dontUnpack = true;
     buildPhase = ''
@@ -152,14 +152,21 @@ in
     for root in "$HOME/.local/share/Bay 12 Games/Dwarf Fortress" \
       "$HOME/.local/share/Steam/steamapps/common/Dwarf Fortress"; do
       if [ -d "$root" ]; then
-        run mkdir -p "$root/mods/classic_df_music (1)"
-        run install -m 644 ${../../apps/df-launcher/classic-music/info.txt} "$root/mods/classic_df_music (1)/info.txt"
+        run mkdir -p "$root/mods/ulnl_classic_music (1)"
+        run install -m 644 ${../../apps/df-launcher/classic-music/info.txt} "$root/mods/ulnl_classic_music (1)/info.txt"
+        # Repair our earlier rejected metadata in place; DF reserves classic* IDs.
+        if [ -f "$root/mods/classic_df_music (1)/info.txt" ]; then
+          run install -m 644 ${../../apps/df-launcher/classic-music/info.txt} "$root/mods/classic_df_music (1)/info.txt"
+        fi
       fi
     done
     game="$HOME/.local/share/Steam/steamapps/common/Dwarf Fortress"
     if [ -d "$game" ]; then
-      run mkdir -p "$game/data/installed_mods/classic_df_music (1)"
-      run install -m 644 ${../../apps/df-launcher/classic-music/info.txt} "$game/data/installed_mods/classic_df_music (1)/info.txt"
+      run mkdir -p "$game/data/installed_mods/ulnl_classic_music (1)"
+      run install -m 644 ${../../apps/df-launcher/classic-music/info.txt} "$game/data/installed_mods/ulnl_classic_music (1)/info.txt"
+      if [ -f "$game/data/installed_mods/classic_df_music (1)/info.txt" ]; then
+        run install -m 644 ${../../apps/df-launcher/classic-music/info.txt} "$game/data/installed_mods/classic_df_music (1)/info.txt"
+      fi
     fi
   '';
 

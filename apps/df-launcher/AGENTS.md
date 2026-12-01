@@ -68,20 +68,25 @@ sound mappings. Capture installs it and its on-map-load init independently of
 the ambience switch on both hosts. Keep cancellation announcements and other
 sound mappings intact.
 
-`classic-music/` is the selectable `classic_df_music` module, with no simulation
+`classic-music/` is the selectable `ulnl_classic_music` module, with no simulation
 raws. `classic-music.lua` classifies native screen chains and enables playback
 only for worlds containing that module (or the selected new-world profile).
 Capture installs the observer and a run-local state path. `classic-music.c`
-uses DF's bundled original tracks and native Music bus, suppresses modern songs
-and cards, and gates its two read-only object offsets and Song IDs to the
-verified DF 53.17 Linux ELF build ID. Unsupported builds retain stock audio.
+streams DF's bundled original tracks through the native Music/Songs bus and
+suppresses modern songs and cards. Its scheduling hooks and pause-menu Song IDs
+are gated to the verified DF 53.17 Linux ELF build ID. It uses no game object
+offsets. Unsupported builds retain stock audio. `classic*` is a reserved mod ID
+prefix; the installer migrates the old rejected ID without changing progress.
 Both hosts execute the x86 build. `tools/classic-music-install.py` takes the
 save lock, rejects running games, backs up a closed save, and appends only the
 six validated saved module vectors; it preserves world.sav's timestamp.
 Verify with `tools/classic-music-save-test.py [WORLD_SAV]` (scratch output),
-`lua tools/classic-music-test.lua classic-music.lua SCRATCH_STATE`, and the
-device-free C harness linked against `tools/classic-music-mock.c` as a separate
-shared library. Never use the real game or audio output as a test.
+`lua tools/classic-music-test.lua classic-music.lua SCRATCH_STATE`, and the C
+harness `tools/classic-music-test.c`. The C harness takes the real core/studio
+FMOD library paths and a scratch state path; run in a scratch working directory
+with `data/sound` linked to DF's sound directory. It selects and verifies
+FMOD_OUTPUTTYPE_NOSOUND before initialization, testing streams, bus gains and
+teardown against the shipped banks. Never use the game or audible output as a test.
 
 `saves.py` owns portable/nonportable save detection, content manifests, and
 safe staged imports. `.ulnl-origin` records host, content digest and world.sav

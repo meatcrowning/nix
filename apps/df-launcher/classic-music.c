@@ -3,23 +3,26 @@
 #include <link.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
-/* DF 53.17 Linux. The only object access is the audio implementation pointer
- * and enabled flag, verified against the shipped music_and_sound_g.h/binary.
- * Playback uses DF's own streams and Music bus: sliders and ambience still
- * belong to the game. Gate these offsets and Song IDs to its ELF build ID.
+/* DF's old Song IDs are not FMOD event IDs in 53.17. Stream the bundled
+ * recordings through the real Songs bus instead. No DF object offsets used.
+ * Gate scheduling hooks and pause-menu IDs to the verified Linux release.
  */
 enum { DISABLED = -2, SILENT = -1, TITLE = 101, FORTRESS = 102 };
 static bool supported;
-static atomic_bool ready[2];
 static const char *state_path;
 static int mode = TITLE, playing = SILENT;
-static void *owner;
+static void *owner, *bus, *group, *core, *channel, *streams[2];
+static int (*get_core)(void *, void **), (*get_bus)(void *, const char *, void **);
+static int (*lock_bus)(void *), (*unlock_bus)(void *), (*flush)(void *);
+static int (*bus_group)(void *, void **), (*stop_events)(void *, int);
+static int (*create_stream)(void *, const char *, unsigned, void *, void **);
+static int (*play_sound)(void *, void *, void *, int, void **);
+static int (*stop_channel)(void *), (*release_sound)(void *), (*channel_playing)(void *, int *);
+static int (*pause_channel)(void *, int);
 
 static int check_build(struct dl_phdr_info *info, size_t size, void *data)
 {
@@ -53,8 +56,28 @@ __attribute__((constructor)) static void initialize(void)
     state_path = getenv("DF_CLASSIC_MUSIC_STATE");
     if (!state_path) return;
     dl_iterate_phdr(check_build, NULL);
-    if (supported) fprintf(stderr,"classic-df-music: DF 53.17 controller ready\n");
+    if (supported) fprintf(stderr,"classic-df-music: DF 53.17 stream controller ready\n");
     else fprintf(stderr,"classic-df-music: unsupported executable; leaving audio unchanged\n");
+}
+
+static bool resolve_api(void)
+{
+#define RESOLVE(var, name) do { if (!var) var = dlsym(RTLD_NEXT,name); if (!var) return false; } while (0)
+    RESOLVE(get_core,"FMOD_Studio_System_GetCoreSystem");
+    RESOLVE(get_bus,"FMOD_Studio_System_GetBus");
+    RESOLVE(lock_bus,"FMOD_Studio_Bus_LockChannelGroup");
+    RESOLVE(unlock_bus,"FMOD_Studio_Bus_UnlockChannelGroup");
+    RESOLVE(flush,"FMOD_Studio_System_FlushCommands");
+    RESOLVE(bus_group,"FMOD_Studio_Bus_GetChannelGroup");
+    RESOLVE(stop_events,"FMOD_Studio_Bus_StopAllEvents");
+    RESOLVE(create_stream,"FMOD_System_CreateStream");
+    RESOLVE(play_sound,"FMOD_System_PlaySound");
+    RESOLVE(stop_channel,"FMOD_Channel_Stop");
+    RESOLVE(pause_channel,"FMOD_Channel_SetPaused");
+    RESOLVE(release_sound,"FMOD_Sound_Release");
+    RESOLVE(channel_playing,"FMOD_Channel_IsPlaying");
+#undef RESOLVE
+    return true;
 }
 
 static void read_mode(void)
@@ -69,22 +92,40 @@ static void read_mode(void)
     } else mode = SILENT;
 }
 
-/* C aliases forward the C++ ABI without constructing a std::string or linking
- * a newer libstdc++ into Steam's runtime. The string argument stays opaque.
- */
-bool load_song(void *, void *, int, bool)
-    __asm__("_ZN12musicsoundst8set_songERNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEib");
-bool load_song(void *self, void *filename, int slot, bool loops)
+static bool active(void) { return supported && mode != DISABLED; }
+
+static void stop_stream(void)
 {
-    static bool (*real)(void *,void *,int,bool);
-    if (!real) real = dlsym(RTLD_NEXT,"_ZN12musicsoundst8set_songERNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEib");
-    bool classic = supported && (slot == TITLE || slot == FORTRESS);
-    bool ok = real(self,filename,slot,classic || loops);
-    if (classic) ready[slot-TITLE] = ok;
-    return ok;
+    if (channel) stop_channel(channel);
+    channel = NULL; playing = SILENT;
 }
 
-static bool active(void) { return supported && mode != DISABLED; }
+static void release_streams(void)
+{
+    stop_stream();
+    for (int i=0; i<2; ++i) {
+        if (streams[i]) release_sound(streams[i]);
+        streams[i] = NULL;
+    }
+    if (bus) unlock_bus(bus);
+    bus = group = core = owner = NULL;
+}
+
+static bool attach(void *system)
+{
+    if (group) return true;
+    void *candidate;
+    if (get_core(system,&core) || get_bus(system,"bus:/Music/Songs",&candidate)) return false;
+    if (lock_bus(candidate)) return false;
+    if (flush(system) || bus_group(candidate,&group)) {
+        unlock_bus(candidate); group = NULL; return false;
+    }
+    bus = candidate; owner = system;
+    /* Clear only existing music; ambience and effects buses stay untouched. */
+    stop_events(bus,1);
+    if (!get_bus(system,"bus:/Music/Cards",&candidate)) stop_events(candidate,1);
+    return true;
+}
 
 void start_music(void *,int) __asm__("_ZN12musicsoundst20startbackgroundmusicEi");
 void start_music(void *self,int song)
@@ -102,22 +143,6 @@ void start_card(void *self,int song)
     if (!active()) real(self,song);
 }
 
-void stop_music(void *) __asm__("_ZN12musicsoundst9stop_songEv");
-void stop_music(void *self)
-{
-    static void (*real)(void *);
-    if (!real) real = dlsym(RTLD_NEXT,"_ZN12musicsoundst9stop_songEv");
-    if (!active()) real(self);
-}
-
-void song_volume(void *,float) __asm__("_ZN12musicsoundst15set_song_volumeEf");
-void song_volume(void *self,float volume)
-{
-    static void (*real)(void *,float);
-    if (!real) real = dlsym(RTLD_NEXT,"_ZN12musicsoundst15set_song_volumeEf");
-    if (!active()) real(self,volume);
-}
-
 int get_song(void *) __asm__("_ZN12musicsoundst16get_song_playingEv");
 int get_song(void *self)
 {
@@ -126,58 +151,61 @@ int get_song(void *self)
     return active() ? playing : real(self);
 }
 
-void update_music(void *) __asm__("_ZN12musicsoundst6updateEv");
-void update_music(void *self)
+int update_music(void *) __asm__("_ZN4FMOD6Studio6System6updateEv");
+int update_music(void *system)
 {
-    static void (*real)(void *), (*start)(void *,int), (*stop)(void *), (*card_stop)(void *);
-    static void (*volume)(void *,float);
-    static bool (*is_playing)(const void *);
-    if (!real) real = dlsym(RTLD_NEXT,"_ZN12musicsoundst6updateEv");
-    if (!supported) { real(self); return; }
-    if (!start) {
-        start = dlsym(RTLD_DEFAULT,"_ZN7dfaudio15musicsound_info10start_songEi");
-        stop = dlsym(RTLD_DEFAULT,"_ZN7dfaudio15musicsound_info9stop_songEv");
-        card_stop = dlsym(RTLD_DEFAULT,"_ZN7dfaudio15musicsound_info9stop_cardEv");
-        volume = dlsym(RTLD_DEFAULT,"_ZN7dfaudio15musicsound_info15set_song_volumeEf");
-        is_playing = dlsym(RTLD_DEFAULT,"_ZNK7dfaudio15musicsound_info15is_song_playingEv");
-        if (!start || !stop || !card_stop || !volume || !is_playing) {
-            supported = false;
-            fprintf(stderr,"classic-df-music: missing native audio API; leaving audio unchanged\n");
-            real(self); return;
-        }
-    }
-    read_mode();
-    void *internal = NULL;
-    memcpy(&internal,(const char *)self+0x40c8,sizeof(internal));
-    bool on; memcpy(&on,(const char *)self+0x40e8,sizeof(on));
-    if (internal && on) {
-        if (owner != internal) { owner = internal; playing = SILENT; }
-        int wanted = mode >= TITLE && ready[mode-TITLE] ? mode : SILENT;
-        if (mode == DISABLED) wanted = SILENT;
-        if (wanted != playing) {
-            stop(internal);
-            playing = SILENT;
-            fprintf(stderr,"classic-df-music: %s\n",mode == DISABLED ? "disabled" :
-                    wanted == TITLE ? "title loop" : wanted == FORTRESS ? "fortress loop" : "silence");
-        }
-        if (active()) {
-            card_stop(internal);
-            if (wanted >= TITLE && (playing != wanted || !is_playing(internal))) {
-                start(internal,wanted); playing = wanted;
+    static int (*real)(void *);
+    if (!real) real = dlsym(RTLD_NEXT,"_ZN4FMOD6Studio6System6updateEv");
+    if (supported && resolve_api()) {
+        read_mode();
+        if (owner && owner != system) release_streams();
+        if (mode == DISABLED) {
+            if (owner) release_streams();
+        } else if (attach(system)) {
+            if (playing != mode) stop_stream();
+            int running = 0;
+            if (channel && (channel_playing(channel,&running) || !running)) stop_stream();
+            if (mode >= TITLE && !channel) {
+                int index = mode-TITLE;
+                const char *file = index ? "data/sound/song_game.ogg" : "data/sound/song_title.ogg";
+                /* FMOD_LOOP_NORMAL | FMOD_2D. createStream handles streaming. */
+                if (!streams[index]) {
+                    int result = create_stream(core,file,0x2|0x8,NULL,&streams[index]);
+                    if (result) {
+                        fprintf(stderr,"classic-df-music: stream error %d: %s\n",result,file);
+                        mode = SILENT;
+                        return real(system);
+                    }
+                }
+                int result = play_sound(core,streams[index],group,1,&channel);
+                if (!result) result = pause_channel(channel,0);
+                if (result) {
+                    stop_stream();
+                    fprintf(stderr,"classic-df-music: playback error %d\n",result);
+                } else {
+                    playing = mode;
+                    fprintf(stderr,"classic-df-music: %s loop through Music/Songs bus\n",index ? "fortress" : "title");
+                }
             }
-            /* Music/master sliders are applied by the native update below.
-             * Remove only the modern scheduler's song-specific fades.
-             */
-            volume(internal,1.0f);
         }
     }
-    real(self);
+    return real(system);
 }
 
-void reset_music(void *) __asm__("_ZN12musicsoundst15reset_all_audioEv");
-void reset_music(void *self)
+int unload_music(void *) __asm__("_ZN4FMOD6Studio6System9unloadAllEv");
+int unload_music(void *system)
 {
-    static void (*real)(void *);
-    if (!real) real = dlsym(RTLD_NEXT,"_ZN12musicsoundst15reset_all_audioEv");
-    real(self); owner = NULL; playing = SILENT;
+    static int (*real)(void *);
+    if (!real) real = dlsym(RTLD_NEXT,"_ZN4FMOD6Studio6System9unloadAllEv");
+    if (supported && owner == system && resolve_api()) release_streams();
+    return real(system);
+}
+
+int release_music(void *) __asm__("_ZN4FMOD6Studio6System7releaseEv");
+int release_music(void *system)
+{
+    static int (*real)(void *);
+    if (!real) real = dlsym(RTLD_NEXT,"_ZN4FMOD6Studio6System7releaseEv");
+    if (supported && owner == system && resolve_api()) release_streams();
+    return real(system);
 }
