@@ -24,21 +24,57 @@ def save_root():
     return Path(os.environ.get('XDG_DATA_HOME', Path.home() / '.local/share')) / 'Bay 12 Games/Dwarf Fortress/save'
 
 
+_digests = None
+
+
+def _digest_cache():
+    return Path.home() / '.local/state/df-launcher/digest-cache.json'
+
+
 def digest(folder):
-    result = hashlib.sha256()
+    # Hashing every save costs ~30 s per sync. Reuse a digest while every file
+    # keeps its device, inode, size, mtime and ctime; utime cannot reset ctime.
+    global _digests
+    files, signature = [], hashlib.sha256()
     for path in sorted(folder.rglob('*')):
         if path.is_symlink():
             raise RuntimeError('Save contains a symbolic link; sync skipped.')
         if path.name == '.ulnl-origin' and path.parent == folder:
             continue
         if path.is_file():
-            result.update(str(path.relative_to(folder)).encode())
-            result.update(b'\0')
-            result.update(str(path.stat().st_size).encode() + b'\0')
-            with path.open('rb') as stream:
-                for block in iter(lambda: stream.read(1024 * 1024), b''):
-                    result.update(block)
-    return result.hexdigest()
+            info = path.stat()
+            files.append((path, info.st_size))
+            signature.update(f'{path.relative_to(folder)}\0{info.st_dev}:{info.st_ino}:{info.st_size}:'
+                             f'{info.st_mtime_ns}:{info.st_ctime_ns}\0'.encode())
+    key = signature.hexdigest()
+    if _digests is None:
+        try:
+            _digests = json.loads(_digest_cache().read_text())
+        except (OSError, ValueError):
+            _digests = {}
+        if not isinstance(_digests, dict):
+            _digests = {}
+    if key in _digests:
+        return _digests[key]
+    result = hashlib.sha256()
+    for path, size in files:
+        result.update(str(path.relative_to(folder)).encode())
+        result.update(b'\0')
+        result.update(str(size).encode() + b'\0')
+        with path.open('rb') as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                result.update(block)
+    _digests[key] = result.hexdigest()
+    try:
+        path = _digest_cache()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pending = path.with_name(f'{path.name}.{os.getpid()}')
+        # Keep only the newest entries; old signatures can never match again.
+        pending.write_text(json.dumps(dict(list(_digests.items())[-512:])))
+        pending.replace(path)
+    except OSError:
+        pass
+    return _digests[key]
 
 
 def folders(root):

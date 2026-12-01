@@ -2,14 +2,20 @@
 import importlib.util
 import io
 import json
+import os
 import shutil
 from pathlib import Path
 import tarfile
 import tempfile
 
+# The digest cache and ignore list live under HOME; keep both in scratch.
+home = tempfile.TemporaryDirectory()
+os.environ['HOME'] = home.name
 spec = importlib.util.spec_from_file_location('saves', Path(__file__).resolve().parents[1] / 'saves.py')
 saves = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(saves)
+# Untagged saves take the local hostname; pin it so results match on both hosts.
+saves.socket.gethostname = lambda: 'top'
 
 
 def archive(root):
@@ -74,4 +80,23 @@ with tempfile.TemporaryDirectory() as temporary:
         pass
     else:
         raise AssertionError('symlink was exported')
-print('save round-trip, idempotence, conflicting progress and unsafe archives passed')
+    # Cached digests: reused for unchanged files, never for rewritten ones,
+    # even when a rewrite restores the old size and mtime.
+    (world / 'link').unlink()
+    cached = root / 'cached'
+    cached.mkdir()
+    (cached / 'world.sav').write_bytes(b'aaaa')
+    first = saves.digest(cached)
+    assert (Path(home.name) / '.local/state/df-launcher/digest-cache.json').is_file()
+    hashed = []
+    real_open = Path.open
+    Path.open = lambda self, *a, **k: (hashed.append(self), real_open(self, *a, **k))[1]
+    assert saves.digest(cached) == first and not hashed
+    Path.open = real_open
+    stat = (cached / 'world.sav').stat()
+    (cached / 'world.sav').write_bytes(b'bbbb')
+    os.utime(cached / 'world.sav', ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert saves.digest(cached) != first
+    saves._digests = None
+    assert saves.digest(cached) != first
+print('save round-trip, idempotence, conflicting progress, digest cache and unsafe archives passed')
