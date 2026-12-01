@@ -53,6 +53,10 @@ fn install_activity_observer() -> io::Result<()> {
 // Linux stand-ins for Workshop mods whose native parts are Windows-only.
 fn install_linux_shims() -> io::Result<()> {
     for (path, contents) in [
+        ("dfhack-config/scripts/internal/df-launcher/ui-policy.lua", include_str!("shims/ui-policy.lua")),
+        ("dfhack-config/scripts/dwarf-talk.lua", include_str!("shims/dwarf-talk-ui.lua")),
+        ("dfhack-config/scripts/dwarf-talk-launcher.lua", include_str!("shims/dwarf-talk-launcher-ui.lua")),
+        ("dfhack-config/scripts/detailed_weather.lua", include_str!("shims/detailed_weather-ui.lua")),
         ("dfhack-config/scripts/internal/dwarf-talk/compatibility.lua", include_str!("shims/dwarf-talk-compatibility.lua")),
         ("dfhack-config/scripts/df-launcher-smooth-movement.lua", include_str!("shims/smooth-movement.lua")),
         ("dfhack-config/init/onMapLoad.linux-smooth-movement.init", "# Owned by Dwarf Fortress Launcher.\ndf-launcher-smooth-movement\n"),

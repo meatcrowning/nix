@@ -100,3 +100,11 @@ offscreen with a scratch
 home and a stubbed sync command. Workshop URI checks must use a process-local
 URL handler and never fall through to Steam. Never run this harness without
 that wrapper.
+
+`shims/ui-policy.lua` loads Workshop scripts without editing their files. It owns
+DwarfTalk pause-aware bubble lifetime (8–20 seconds), its native text bubble
+frame, and Detailed Weather placement below the minimap beside the elevation
+meter. Capture installs the wrappers on both hosts at next launch. Verify with
+`lua apps/df-launcher/tools/ui-policy-test.lua WORKSHOP_CONTENT_975370` from the
+repository root. Workshop source changes
+that invalidate a replacement fail explicitly rather than silently dropping it.

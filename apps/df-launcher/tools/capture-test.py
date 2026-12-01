@@ -58,6 +58,14 @@ with tempfile.TemporaryDirectory(prefix="df-ambience-capture-") as temporary:
             # Shims are independent of the ambience repair switch.
             source = Path(__file__).parent.parent / "shims/dwarf-talk-compatibility.lua"
             assert shim.read_text() == source.read_text()
+            for installed, owned in (
+                ("internal/df-launcher/ui-policy.lua", "ui-policy.lua"),
+                ("dwarf-talk.lua", "dwarf-talk-ui.lua"),
+                ("dwarf-talk-launcher.lua", "dwarf-talk-launcher-ui.lua"),
+                ("detailed_weather.lua", "detailed_weather-ui.lua"),
+            ):
+                assert (work / "dfhack-config/scripts" / installed).read_text() == (
+                    source.parent / owned).read_text()
             assert "flowing_waves.waves" in (work / "dfhack-config/init/onMapLoad.improved-water.init").read_text()
         assert "Exited with code 0" in (run / "game-result.txt").read_text()
         print(label, "passed")
