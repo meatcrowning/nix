@@ -95,3 +95,11 @@ assert(out[44*40+3].tile==1006 and out[44*40+9].tile==1001)
 assert(out[46*40+4].ch==0 and out[46*40+5].ch==65)
 assert(out[46*40+6].ch==66 and out[46*40+7].ch==49)
 print('Mixed native/spatter backgrounds retain one padding row passed')
+
+-- ASCII mode paints nothing: map glyphs read as native box text.
+out,writes={},0
+screen.inGraphicsMode=function() return false end
+local _,ascii=env.render_hover(screen,80,40,46,6,{'12 C'},5,cache,fallback)
+assert(not ascii and writes==0)
+screen.inGraphicsMode=nil
+print('ASCII mode skips the box passed')

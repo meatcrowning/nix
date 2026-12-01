@@ -90,6 +90,8 @@ local function default_style()
         bg={ch=32,fg=7,bg=0}}
 end
 function render_hover(screen,width,height,text_left,last,lines,key,cache,fallback)
+    -- ASCII maps are glyphs, so the native box cannot be told from them.
+    if screen.inGraphicsMode and not screen.inGraphicsMode() then return cache,false end
     if #lines==0 or width<12 or height<10 then return cache,false end
     cache=cache or {}
     if cache.key~=key then cache.names={};cache.key=key end

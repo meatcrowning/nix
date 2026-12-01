@@ -129,6 +129,7 @@ graphics top layer once and releases expired or disabled renderers' atlases.
 and hovered-tile gates control visibility independently of the native tooltip:
 show environmental lines immediately, retaining native names/style for the same
 tile when available. Missing native frame detection must never suppress details.
+In ASCII mode the box is not drawn: map glyphs read as native box text.
 The old `tile_panel` is no longer registered. Read native tooltip geometry and
 text every frame, including tall item lists;
 environmental computation retains the mod's refresh cadence. Keep a blank row
