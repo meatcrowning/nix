@@ -46,6 +46,53 @@ local function click_row(title, label, index)
     end
 end
 
+-- Save cards print their folder name. Prefer the card whose visible name is
+-- the requested folder: list indices and scroll clamping have drifted from
+-- the rendered order, opening a sibling such as NAME-from-HOST instead.
+local function click_folder(title, index)
+    local label = 'Folder: '
+    local width, height = dfhack.screen.getWindowSize()
+    local known = {}
+    for _, entry in ipairs(title.savegame_header_game) do
+        known[folder(entry.full_path) or ''] = true
+    end
+    local exact, prefixes = nil, {}
+    for y = 0, height - 1 do
+        local row = {}
+        for x = 0, width - 1 do
+            local tile = dfhack.screen.readTile(x, y)
+            local ch = tile and tonumber(tile.ch)
+            row[x + 1] = ch and ch >= 32 and ch <= 126 and string.char(ch) or ' '
+        end
+        row = table.concat(row)
+        local start = 1
+        while true do
+            local x = row:find(label, start, true)
+            if not x then break end
+            local name = row:sub(x + #label):match('^(.-)%s%s') or row:sub(x + #label)
+            name = name:gsub('%s+$', '')
+            local shown = name:gsub('%.%.%.$', '')
+            if name == save then
+                exact = exact or {x = x, y = y}
+            -- A shown name that is another save's folder is that save, not
+            -- a truncated form of the requested one.
+            elseif shown ~= '' and not known[shown] and save:sub(1, #shown) == shown then
+                prefixes[#prefixes + 1] = {x = x, y = y, length = #shown}
+            end
+            start = x + #label
+        end
+    end
+    local hit = exact
+    if not hit and #prefixes == 1 then hit = prefixes[1] end
+    if not hit then return click_row(title, label, index) end
+    local gps = df.global.gps
+    local old_x, old_y = gps.mouse_x, gps.mouse_y
+    gps.mouse_x, gps.mouse_y = hit.x - 1, hit.y
+    gui.simulateInput(title, '_MOUSE_L')
+    gps.mouse_x, gps.mouse_y = old_x, old_y
+    return true
+end
+
 local target, world_index, save_index, loaded
 local function advance()
     local loading = dfhack.gui.getViewscreenByType(df.viewscreen_loadgamest, 0)
@@ -94,7 +141,7 @@ local function advance()
             assert(save_index, 'save is missing from its world menu')
             title.scroll_position_game_choice = save_index
         else
-            click_row(title, 'Folder: ', save_index - title.scroll_position_game_choice)
+            click_folder(title, save_index - title.scroll_position_game_choice)
         end
     end
 end
