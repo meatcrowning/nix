@@ -1,6 +1,6 @@
 --@ module = true
--- Extend only a positively identified native tile-hover frame. The caller owns
--- plain-map visibility and the hovered tile; no independent floating panel.
+-- The mod owns visibility. Native tooltip paint supplies names/style when it
+-- exists, but must never gate the environmental information itself.
 local function wrapped(lines,width)
     local out={}
     for _,line in ipairs(lines) do
@@ -15,50 +15,153 @@ local function wrapped(lines,width)
     end
     return out
 end
-function extend_hover(screen,width,height,text_left,last,lines)
-    if not text_left or not last or #lines==0 then return false end
-    local interior=screen.readTile(text_left,last)
-    if not interior or not interior.tile or interior.tile==0 then return false end
-    local bottom,edge
-    for y=last+1,math.min(height-1,last+3) do
-        local pen=screen.readTile(text_left,y)
-        local next_pen=screen.readTile(text_left+1,y)
-        if pen and pen.tile and pen.tile~=0 and pen.tile~=interior.tile and
-                next_pen and next_pen.tile==pen.tile then bottom=y;edge=pen;break end
-    end
-    if not bottom then return false end
-    local left,right
-    for x=text_left-1,math.max(0,text_left-3),-1 do
-        local pen=screen.readTile(x,bottom)
-        if not pen or not pen.tile or pen.tile==0 then return false end
-        if pen.tile~=edge.tile then left=x;break end
-    end
-    if not left then return false end -- rejects the centered minimap elevation footer
-    for x=text_left+1,width-1 do
-        local pen=screen.readTile(x,bottom)
-        if not pen or not pen.tile or pen.tile==0 then return false end
-        if pen.tile~=edge.tile then right=x;break end
-    end
-    if not right or right-text_left<5 then return false end
-    local pieces=wrapped(lines,right-text_left-1)
-    local count=math.min(#pieces,height-bottom-1)
-    if count<1 then return false end
-    if count<#pieces then pieces[count]=pieces[count]:sub(1,right-text_left-4)..'...' end
-    local new_bottom=bottom+count
-    local side_left,side_right=screen.readTile(left,last),screen.readTile(right,last)
-    local lower_left,lower_right=screen.readTile(left,bottom),screen.readTile(right,bottom)
-    local background={ch=32,tile=interior.tile,fg=interior.fg,bg=interior.bg,bold=interior.bold}
-    for y=last+1,new_bottom-1 do
-        screen.paintTile(side_left,left,y);screen.paintTile(side_right,right,y)
-        for x=left+1,right-1 do screen.paintTile(background,x,y) end
-    end
-    for x=left+1,right-1 do screen.paintTile(edge,x,new_bottom) end
-    screen.paintTile(lower_left,left,new_bottom);screen.paintTile(lower_right,right,new_bottom)
-    for n=1,count do
-        for i=1,#pieces[n] do
-            screen.paintTile({ch=pieces[n]:byte(i),tile=interior.tile,
-                fg=interior.fg,bg=interior.bg,bold=interior.bold},text_left+i-1,last+n)
+local function capture(screen,width,height,text_left,last)
+    if not text_left or not last or last<4 then return end
+    local inside=screen.readTile(text_left,last)
+    if not inside then return end
+    local bottom,edge,top
+    for y=last+1,math.min(height-1,last+4) do
+        local p,q=screen.readTile(text_left,y),screen.readTile(text_left+1,y)
+        if p and p.tile and p.tile~=0 and p.tile~=inside.tile and q and q.tile==p.tile then
+            bottom,edge=y,p;break
         end
     end
-    return true
+    for y=last-1,3,-1 do
+        local p=screen.readTile(text_left,y)
+        if p and p.tile~=inside.tile then top=y;break end
+    end
+    if not top or top>7 or not bottom then return end
+    local left,right
+    for x=text_left-1,0,-1 do
+        local p=screen.readTile(x,bottom)
+        if not p or not p.tile or p.tile==0 then return end
+        if p.tile~=edge.tile then left=x;break end
+    end
+    for x=text_left+1,width-1 do
+        local p=screen.readTile(x,bottom)
+        if not p or not p.tile or p.tile==0 then return end
+        if p.tile~=edge.tile then right=x;break end
+    end
+    if not left or not right or right-left<8 then return end
+    local names={}
+    for y=top+1,last do
+        local chars={}
+        for x=text_left,right-2 do
+            local p=screen.readTile(x,y)
+            chars[#chars+1]=string.char(p and p.ch and p.ch>0 and p.ch<256 and p.ch or 32)
+        end
+        local text=table.concat(chars):gsub('%s+$','')
+        if text~='' then names[#names+1]=text end
+    end
+    return {left=left,right=right,top=top,names=names,
+        style={lt=screen.readTile(left,top),rt=screen.readTile(right,top),
+            lb=screen.readTile(left,bottom),rb=screen.readTile(right,bottom),
+            l=screen.readTile(left,last),r=screen.readTile(right,last),
+            t=screen.readTile(text_left,top),b=edge,
+            bg={ch=32,tile=inside.tile,fg=inside.fg,bg=inside.bg,bold=inside.bold}}}
+end
+local function hud_right(screen,width)
+    for x=13,24 do
+        local corner,edge,next_edge=screen.readTile(x,3),screen.readTile(x+1,3),screen.readTile(x+2,3)
+        if corner and edge and next_edge and corner.tile and edge.tile and
+                corner.tile~=0 and edge.tile~=0 and corner.tile~=edge.tile and next_edge.tile==edge.tile then
+            for right=x+2,width-1 do
+                local p=screen.readTile(right,3)
+                if not p or p.tile~=edge.tile then return right end
+            end
+        end
+    end
+    return width-1
+end
+local function default_style()
+    local f=require('gui').FRAME_INTERIOR_MEDIUM()
+    return {lt=f.lt_frame_pen,rt=f.rt_frame_pen,lb=f.lb_frame_pen,rb=f.rb_frame_pen,
+        l=f.l_frame_pen or f.v_frame_pen or f.frame_pen,r=f.r_frame_pen or f.v_frame_pen or f.frame_pen,
+        t=f.t_frame_pen or f.h_frame_pen or f.frame_pen,b=f.b_frame_pen or f.h_frame_pen or f.frame_pen,
+        bg={ch=32,fg=7,bg=0}}
+end
+function render_hover(screen,width,height,text_left,last,lines,key,cache,fallback,refresh)
+    if #lines==0 or width<12 or height<10 then return cache,false end
+    cache=cache or {}
+    if cache.key~=key then cache.names={};cache.key=key end
+    -- Text capture is deliberately independent of border texture matching:
+    -- interface mods can replace the native nine-slice paint.
+    local native=refresh~=false and capture(screen,width,height,text_left,last) or nil
+    if refresh~=false and not native and text_left and last then
+        local names,first={},nil
+        for y=3,last do
+            local chars={}
+            for x=text_left,hud_right(screen,width)-2 do
+                local p=screen.readTile(x,y)
+                chars[#chars+1]=string.char(p and p.ch and p.ch>0 and p.ch<256 and p.ch or 32)
+            end
+            local text=table.concat(chars):gsub('%s+$','')
+            if text~='' then first=first or y;names[#names+1]=text end
+        end
+        if first and first<=8 then
+            native={left=math.max(0,text_left-2),right=hud_right(screen,width),top=first-1,names=names,style=cache.style}
+        end
+    end
+    if native then
+        cache.left,cache.right,cache.top,cache.style=native.left,native.right,native.top,native.style
+        cache.right_gap=width-native.right
+        cache.names={}
+        for _,name in ipairs(native.names) do
+            if not (cache.drawn and cache.drawn[name]) then cache.names[#cache.names+1]=name end
+        end
+    end
+    if cache.screen_width~=width then
+        cache.default_right=hud_right(screen,width);cache.screen_width=width
+    end
+    local box_width=math.min(cache.right and cache.right-cache.left+1 or 61,width-1)
+    local right=math.min(width-1,cache.right_gap and width-cache.right_gap or cache.default_right)
+    box_width=math.min(box_width,right+1)
+    local left=right-box_width+1
+    local top=cache.top or 4
+    if cache.lines~=lines or cache.render_names~=cache.names or cache.wrap_width~=box_width then
+        local merged={}
+        for _,name in ipairs(cache.names or {}) do merged[#merged+1]=name end
+        for _,line in ipairs(lines) do merged[#merged+1]=line end
+        cache.pieces=wrapped(merged,box_width-4)
+        cache.drawn={}
+        for _,line in ipairs(wrapped(lines,box_width-4)) do cache.drawn[line]=true end
+        cache.lines,cache.render_names,cache.wrap_width=lines,cache.names,box_width
+    end
+    local pieces=cache.pieces
+    local count=math.min(#pieces,height-top-2)
+    if count<#pieces then pieces[count]=pieces[count]:sub(1,box_width-7)..'...' end
+    local bottom=top+count+1
+    local style=cache.style or fallback or default_style()
+    cache.style=style
+    for y=top+1,bottom-1 do
+        screen.paintTile(style.l,left,y);screen.paintTile(style.r,right,y)
+        for x=left+1,right-1 do screen.paintTile(style.bg,x,y) end
+    end
+    for x=left+1,right-1 do screen.paintTile(style.t,x,top);screen.paintTile(style.b,x,bottom) end
+    screen.paintTile(style.lt,left,top);screen.paintTile(style.rt,right,top)
+    screen.paintTile(style.lb,left,bottom);screen.paintTile(style.rb,right,bottom)
+    for n=1,count do
+        for i=1,#pieces[n] do
+            screen.paintTile({ch=pieces[n]:byte(i),tile=style.bg.tile,
+                fg=style.bg.fg,bg=style.bg.bg,bold=style.bg.bold},left+1+i,top+n)
+        end
+    end
+    cache.bounds={left=left,right=right,top=top,bottom=bottom}
+    return cache,true
+end
+function hide_minimap(gps,bounds)
+    -- Like the native tile tooltip, this box replaces the minimap while shown.
+    local anchors=gps.screentexpos_anchored
+    if not anchors then return end
+    local right,height=gps.dimx-1,gps.dimy
+    local texture=anchors[right*height]
+    if not texture or texture==0 then return end
+    local left,bottom=right,0
+    while left>0 and anchors[(left-1)*height]==texture do left=left-1 end
+    while bottom+1<height and anchors[right*height+bottom+1]==texture do bottom=bottom+1 end
+    if left==right or bottom==0 or bounds.left>right or bounds.top>bottom or bounds.right<left then return end
+    for x=left,right do for y=0,bottom do
+        local i=x*height+y
+        if anchors[i]==texture then anchors[i]=0 end
+    end end
 end

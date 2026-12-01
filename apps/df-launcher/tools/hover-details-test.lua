@@ -1,28 +1,52 @@
 -- Scratch native tooltip; never connects to DF or reads the desktop.
 local env=setmetatable({}, {__index=_G})
 assert(loadfile('apps/df-launcher/shims/hover-details.lua','t',env))()
-local cells,writes={},0
+local cells,out,writes={},{},0
 local function put(x,y,tile,ch) cells[x*40+y]={tile=tile,ch=ch or 0,fg=7,bg=0} end
 for x=0,79 do for y=0,39 do put(x,y,0) end end
+local screen={readTile=function(x,y) return cells[x*40+y] end,
+    paintTile=function(pen,x,y)
+        assert(pen and x>=0 and x<80 and y>=3 and y<40)
+        writes=writes+1;out[x*40+y]=pen
+    end}
+local p={tile=55,ch=0,fg=7,bg=0}
+local fallback={lt=p,rt=p,lb=p,rb=p,l=p,r=p,t=p,b=p,bg={tile=900,ch=32,fg=7,bg=0}}
+-- Environmental details must render before any native tooltip exists.
+local cache,drawn=env.render_hover(screen,80,40,nil,nil,{'8 C underground'},1,nil,fallback)
+assert(drawn and out[(cache.bounds.left+2)*40+5].ch==56)
+-- Capture a modded native tooltip with its own texture IDs and padding.
 for y=3,7 do
     put(44,y,1003);put(65,y,1004)
     for x=45,64 do put(x,y,900,32) end
 end
-for x=45,64 do put(x,7,1000) end
-put(44,7,1001);put(65,7,1002)
+for x=45,64 do put(x,3,1005);put(x,7,1000) end
+put(44,3,1006);put(65,3,1007);put(44,7,1001);put(65,7,1002)
 put(46,4,900,65);put(46,5,900,66)
-local original=cells[46*40+5]
-local screen={readTile=function(x,y) return cells[x*40+y] end,
-    paintTile=function(pen,x,y)
-        assert(x>=44 and x<=65 and y>=6 and y<40)
-        writes=writes+1;cells[x*40+y]=pen
-    end}
-assert(env.extend_hover(screen,80,40,46,5,{'8 C underground','Wet grass: sparse'}))
-assert(cells[46*40+5]==original)
-assert(cells[46*40+6].ch==56 and cells[46*40+7].ch==87)
-assert(cells[44*40+9].tile==1001 and cells[65*40+9].tile==1002)
+out={}
+cache,drawn=env.render_hover(screen,80,40,46,5,{'8 C underground','Wet grass: sparse'},1,cache,fallback)
+assert(drawn and cache.bounds.left==44 and cache.bounds.right==65)
+assert(out[46*40+4].ch==65 and out[46*40+5].ch==66)
+assert(out[46*40+6].ch==56 and out[46*40+7].ch==87)
+assert(out[44*40+8].tile==1001 and out[65*40+8].tile==1002)
+-- The same tile retains its native title when native visibility disappears.
+out={}
+cache,drawn=env.render_hover(screen,80,40,nil,nil,{'8 C underground'},1,cache,fallback)
+assert(drawn and out[46*40+4].ch==65 and out[46*40+6].ch==56)
+-- A different tile never inherits the previous tile's native description.
+out={}
+cache,drawn=env.render_hover(screen,80,40,nil,nil,{'9 C underground'},2,cache,fallback)
+assert(drawn and out[46*40+4].ch==57)
+-- A changed border style may prevent texture matching, but not text or details.
+put(46,7,0);put(47,7,0)
+cache,drawn=env.render_hover(screen,80,40,46,5,{'9 C underground'},2,cache,fallback)
+assert(drawn and cache.names[1]=='A')
 local count=writes
-assert(not env.extend_hover(screen,80,40,nil,nil,{'8 C underground'}))
-assert(not env.extend_hover(screen,80,40,55,5,{'8 C underground'})) -- centered minimap text isn't a tooltip
-assert(writes==count)
-print('Native tooltip extension, adjacent details, inherited frame and false-positive rejection passed')
+cache,drawn=env.render_hover(screen,80,40,nil,nil,{},2,cache,fallback)
+assert(not drawn and writes==count)
+-- Hide only the native minimap image when it intersects the replacement box.
+local gps={dimx=80,dimy=40,screentexpos_anchored={}}
+for x=60,79 do for y=0,15 do gps.screentexpos_anchored[x*40+y]=42 end end
+gps.screentexpos_anchored[40*40]=99
+env.hide_minimap(gps,{left=44,right=65,top=3,bottom=8})
+assert(gps.screentexpos_anchored[79*40]==0 and gps.screentexpos_anchored[40*40]==99)
+print('Always-on map details, native title retention, tile changes and native-frame fallback passed')

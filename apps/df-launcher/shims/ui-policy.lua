@@ -123,16 +123,19 @@ end
 ]]..source:sub(last)
         source=replace(source, 'if not tile or #tile.spatter == 0 then return end',
             'if not tile then return end')
+        source=replace(source, '    if now >= (self.next_find or 0) then\n        self.box_left',
+            '    local refresh=now >= (self.next_find or 0)\n    if refresh then\n        self.box_left')
         source=replace(source, 'tile_info = TileInfoOverlay, tile_panel = TilePanelOverlay',
             'tile_info = TileInfoOverlay')
         source=replace(source, [[desc = 'Names fallen fruit and seeds as spatter in the game\'s hover box.',]],
             [[desc = 'Environmental details and fallen fruit names inside the native tile-hover box.',]])
         source=replace(source, '    if self.box_left then rename_spatter(dc, tile.spatter, self.box_left, self.box_last) end', [[
-    if self.box_left then
-        rename_spatter(dc, tile.spatter, self.box_left, self.box_last)
-        reqscript('internal/df-launcher/hover-details').extend_hover(
-            dfhack.screen,dc.width,dc.height,self.box_left,self.box_last,tile.lines)
-    end]])
+    if self.box_left then rename_spatter(dc, tile.spatter, self.box_left, self.box_last) end
+    local details=reqscript('internal/df-launcher/hover-details')
+    local drawn
+    self.environment_box,drawn=details.render_hover(dfhack.screen,dc.width,dc.height,
+        self.box_left,self.box_last,tile.lines,tile.key,self.environment_box,nil,refresh)
+    if drawn then details.hide_minimap(df.global.gps,self.environment_box.bounds) end]])
 
     end
     return source

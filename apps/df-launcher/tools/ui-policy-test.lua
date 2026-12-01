@@ -97,19 +97,24 @@ ui.TalkScreen.init({});assert(ui.state.ui_frame==nil)
 local panel=assert(weather:match('(function TilePanelOverlay:onRenderFrame%(dc, rect%).-)function TilePanelOverlay:onRenderBody'))
 assert(panel:find('self.shown=nil',1,true) and not panel:find('super',1,true))
 local hover=assert(weather:match('(function TileInfoOverlay:onRenderFrame%(dc%).-)local draw_tile_info'))
-local plain,hovered,calls=false,0,0
+local plain,hovered,calls,native=false,0,0,false
 local hover_env={TileInfoOverlay={},plain_map=function() return plain end,
     hovered_tile=function() hovered=hovered+1;return {spatter={},lines={'8 C underground'}} end,
     clock_ms=function() return 0 end,HOVER_FIND_MS=250,
-    find_hover_box=function() return 46,5 end,rename_spatter=function() end,
-    dfhack={screen={}},reqscript=function(name)
+    find_hover_box=function() if native then return 46,5 end end,rename_spatter=function() end,
+    dfhack={screen={}},df={global={gps={}}},reqscript=function(name)
         assert(name=='internal/df-launcher/hover-details')
-        return {extend_hover=function() calls=calls+1 end}
+        return {render_hover=function() calls=calls+1;return {bounds={}},true end,hide_minimap=function() end}
     end}
 assert(load(hover,'hover-visibility','t',hover_env))()
 local widget={}
 hover_env.TileInfoOverlay.onRenderFrame(widget,{width=80,height=40})
 assert(hovered==0 and calls==0)
 plain=true;hover_env.TileInfoOverlay.onRenderFrame(widget,{width=80,height=40})
-assert(hovered==1 and calls==1)
+assert(hovered==1 and calls==1) -- no native tooltip: details still render
+native=true;widget.next_find=nil
+hover_env.TileInfoOverlay.onRenderFrame(widget,{width=80,height=40})
+assert(calls==2)
+plain=false;hover_env.TileInfoOverlay.onRenderFrame(widget,{width=80,height=40})
+assert(calls==2) -- other windows/panels still suppress the combined box
 print('Workshop startup, first-turn pause timer, journal geometry and hover visibility passed')
