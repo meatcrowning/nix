@@ -142,7 +142,8 @@ function render_hover(screen,width,height,text_left,last,lines,key,cache,fallbac
     screen.paintTile(style.lb,left,bottom);screen.paintTile(style.rb,right,bottom)
     for n=1,count do
         for i=1,#pieces[n] do
-            screen.paintTile({ch=pieces[n]:byte(i),tile=style.bg.tile,
+            -- A texture in this pen replaces the glyph in graphics mode.
+            screen.paintTile({ch=pieces[n]:byte(i),
                 fg=style.bg.fg,bg=style.bg.bg,bold=style.bg.bold},left+1+i,top+n)
         end
     end

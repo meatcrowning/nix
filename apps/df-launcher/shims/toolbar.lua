@@ -35,6 +35,14 @@ function shrink_namebar(screen, width)
     end
     for y=0,3 do
         for x=left,19 do screen.paintTile({ch=0,fg=0,bg=0,tile=0},x,y) end
-        for x=20,right-1 do screen.paintTile(saved[y][x-shift],x,y) end
+        for x=20,right-1 do
+            local pen=saved[y][x-shift]
+            -- readTile includes the lower background texture. Passing it back
+            -- to paintTile suppresses ordinary text in graphics mode.
+            if pen.ch and pen.ch>32 and not pen.top_of_text and not pen.bottom_of_text then
+                pen={ch=pen.ch,fg=pen.fg,bg=pen.bg,bold=pen.bold}
+            end
+            screen.paintTile(pen,x,y)
+        end
     end
 end

@@ -7,7 +7,15 @@ for x=0,79 do for y=0,39 do put(x,y,0) end end
 local screen={readTile=function(x,y) return cells[x*40+y] end,
     paintTile=function(pen,x,y)
         assert(pen and x>=0 and x<80 and y>=3 and y<40)
-        writes=writes+1;out[x*40+y]=pen
+        writes=writes+1
+        local rendered={}
+        for k,v in pairs(pen) do rendered[k]=v end
+        -- DFHack Screen.cpp doSetTile_char: a texture wins over a glyph,
+        -- including a lower-layer texture returned by readTile.
+        if pen.tile and pen.tile~=0 and not pen.top_of_text and not pen.bottom_of_text then
+            rendered.ch=0
+        end
+        out[x*40+y]=rendered
     end}
 local p={tile=55,ch=0,fg=7,bg=0}
 local fallback={lt=p,rt=p,lb=p,rb=p,l=p,r=p,t=p,b=p,bg={tile=900,ch=32,fg=7,bg=0}}
