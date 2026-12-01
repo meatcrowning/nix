@@ -124,7 +124,11 @@ that wrapper.
 `shims/ui-policy.lua` loads Workshop scripts without editing their files. It owns
 DwarfTalk pause-aware bubble lifetime (8–20 seconds), its native text bubble
 frame, and Detailed Weather placement below the minimap beside the elevation
-meter. Capture installs the wrappers on both hosts at next launch. Verify with
+meter. DwarfTalk's button sits below Herald's; its version migrates the old
+shared toolbar slot. Lazy module environments defer active-world script loads
+until overlay discovery after the world paths exist. Preserve Workshop source
+identity for auto-start checks and both pause callbacks for speech lifetime.
+Capture installs the wrappers on both hosts at next launch. Verify with
 `lua apps/df-launcher/tools/ui-policy-test.lua WORKSHOP_CONTENT_975370` from the
 repository root. Workshop source changes
 that invalidate a replacement fail explicitly rather than silently dropping it.

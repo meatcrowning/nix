@@ -15,6 +15,25 @@ for _,name in ipairs{'dwarf-talk','dwarf-talk-launcher','detailed_weather'} do
     assert(loadfile('apps/df-launcher/shims/'..name..'-ui.lua','t',env))('probe')
     assert(received[1]=='probe')
 end
+-- Reproduce DFHack caching an environment during title-screen discovery,
+-- before the world's scripts_modactive directory is part of the search path.
+local available=false
+local paths={'/game/dfhack-config/scripts'}
+helper_env.dfhack={getDFPath=function() return '/game' end,
+    internal={getScriptPaths=function() return paths end},
+    filesystem={isfile=function(path) return available and path=='/mods/scripts_modactive/loader-fixture.lua' end}}
+helper_env.io={open=function()
+    return {read=function() return 'OVERLAY_WIDGETS={weather=true}; inherited=math.max(1,2)' end,
+        close=function() end}
+end}
+local cached=setmetatable({dfhack_flags={module=true}}, {__index=_G})
+policy.load('loader-fixture',cached)
+assert(cached.OVERLAY_WIDGETS==nil)
+assert(cached.math==math)
+available=true; paths[2]='/mods/scripts_modactive'
+assert(cached.OVERLAY_WIDGETS.weather and cached.inherited==2)
+assert(cached.math==math)
+helper_env.io=nil; helper_env.dfhack=nil
 local root = assert(arg[1], 'Workshop content directory required')
 local function patched(name, path)
     local f=assert(io.open(root..'/'..path)); local s=f:read('*a'):gsub('\r\n','\n'); f:close()
@@ -23,8 +42,20 @@ local function patched(name, path)
     return s
 end
 local talk=patched('dwarf-talk','3824721212/scripts_modinstalled/dwarf-talk.lua')
-patched('dwarf-talk-launcher','3824721212/scripts_modinstalled/dwarf-talk-launcher.lua')
+local launcher=patched('dwarf-talk-launcher','3824721212/scripts_modinstalled/dwarf-talk-launcher.lua')
 local weather=patched('detailed_weather','3838268998/scripts_modactive/detailed_weather.lua')
+local install=assert(talk:match('(local function workshop_install%(%)\n.-\nend)'))
+assert(assert(load(install..'\nreturn workshop_install()',
+    '@/mods/dwarf-talk/scripts_modinstalled/dwarf-talk.lua','t',
+    {type=type,debug=debug,dfhack={findScript=function() return '/game/dfhack-config/scripts/dwarf-talk.lua' end}}))())
+local button_attrs
+assert(load(assert(launcher:match('(TalkLauncher.ATTRS{.-})\nfunction TalkLauncher:init')),
+    'button','t',{TalkLauncher={ATTRS=function(attrs) button_attrs=attrs end}}))()
+-- Herald's 4x3 button uses x=10,y=1. Both buttons must stay left of the
+-- native fortress-name header and their rectangles must not intersect.
+assert(button_attrs.default_pos.x==10)
+assert(button_attrs.default_pos.y>3 and button_attrs.default_pos.y+button_attrs.frame.h<9)
+assert(button_attrs.version~=1) -- migrate the existing saved overlapping position
 local now,paused=0,false
 local state={enabled=true,speech_turn={speaker_id=1,text='hello'}}
 local env={state=state,math=math,SC_PAUSED=7,SC_UNPAUSED=8,
@@ -32,12 +63,14 @@ local env={state=state,math=math,SC_PAUSED=7,SC_UNPAUSED=8,
     dfhack={getTickCount=function() return now end,onStateChange={}}}
 local clock=assert(talk:match('(local speech_clock, speech_last, speech_paused.-)function scan_once'))
 local bubble=assert(talk:match('(function speech_bubble%(%)\n.-)local function stop_timer'))
-assert(load(clock..'\n'..bubble..'\nreturn speech_time', 'clock', 't', env))()
+local lifecycle=assert(talk:match('(dfhack.onStateChange.dwarf_talk=function%(code%).-)if not state.model then'))
+assert(load(clock..'\n'..bubble..'\nlocal function delivery_time() end\n'..lifecycle,
+    'clock', 't', env))()
 state.speech_until=8000
 now=2000; assert(env.speech_bubble()==state.speech_turn)
-paused=true; env.dfhack.onStateChange.ulnl_speech_clock(7)
+paused=true; env.dfhack.onStateChange.ulnl_speech_clock(7); env.dfhack.onStateChange.dwarf_talk(7)
 now=120000; assert(env.speech_bubble()==state.speech_turn)
-paused=false; env.dfhack.onStateChange.ulnl_speech_clock(8)
+paused=false; env.dfhack.onStateChange.ulnl_speech_clock(8); env.dfhack.onStateChange.dwarf_talk(8)
 now=125999; assert(env.speech_bubble()==state.speech_turn)
 now=126000; assert(env.speech_bubble()==nil)
 -- Exercise the actual placement code at different UI sizes and minimap heights.

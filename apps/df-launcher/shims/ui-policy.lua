@@ -3,6 +3,26 @@
 -- files untouched so Steam updates and both hosts use the same local policies.
 local P = {}
 ui_policy = P
+local pending = setmetatable({}, {__mode='k'})
+-- DFHack caches module environments even when discovery ran before a world's
+-- scripts_modactive paths existed. Retry when overlay discovery asks for widgets.
+local function defer(name, env)
+    if pending[env] then return end
+    local original = getmetatable(env)
+    local mt = {}
+    for k,v in pairs(original or {}) do mt[k]=v end
+    pending[env] = {original=original}
+    mt.__index = function(t, key)
+        if key == 'OVERLAY_WIDGETS' then
+            P.load(name, env)
+            return rawget(t, key)
+        end
+        local index = original and original.__index
+        if type(index) == 'function' then return index(t, key) end
+        return index and index[key]
+    end
+    setmetatable(env, mt)
+end
 function P.load(name, env, ...)
     local own = dfhack.getDFPath() .. '/dfhack-config/scripts/' .. name .. '.lua'
     for _, dir in ipairs(dfhack.internal.getScriptPaths()) do
@@ -10,10 +30,13 @@ function P.load(name, env, ...)
         if path ~= own and not dir:find('dfhack%-config/scripts/?$') and dfhack.filesystem.isfile(path) then
             local file = assert(io.open(path, 'r'))
             local source = file:read('*a'):gsub('\r\n', '\n'); file:close()
+            local waiting = pending[env]
+            if waiting then setmetatable(env, waiting.original); pending[env]=nil end
             source = P.patch(name, source)
             return assert(load(source, '@' .. path, 't', env))(...)
         end
     end
+    if env.dfhack_flags and env.dfhack_flags.module then return defer(name, env) end
     error('Workshop script not installed: ' .. name)
 end
 local function replace(source, old, new)
@@ -23,6 +46,11 @@ local function replace(source, old, new)
 end
 function P.patch(name, source)
     if name == 'dwarf-talk' then
+        -- findScript resolves our wrapper; source identity must remain Workshop.
+        source = replace(source, "local path=dfhack.findScript('dwarf-talk')",
+            "local path=debug.getinfo(1,'S').source")
+        source = replace(source, 'state.speech_turn=nil\n        delivery_time',
+            'speech_time()\n        delivery_time')
         source = replace(source, 'function scan_once(force)', [[
 -- Count only unpaused wall time, including pause transitions between renders.
 local speech_clock, speech_last, speech_paused = 0, dfhack.getTickCount(), game_paused()
@@ -41,6 +69,10 @@ function scan_once(force)]])
         source = replace(source, 'not state.enabled or game_paused() then return end', 'not state.enabled then return end')
         source = replace(source, 'if dfhack.getTickCount()<state.speech_until then', 'if speech_time()<state.speech_until then')
     elseif name == 'dwarf-talk-launcher' then
+        -- Herald occupies the same four-column toolbar slot. Stack beneath it;
+        -- the native fortress-name header leaves no fourth slot to the right.
+        source = replace(source, 'default_pos={x=10,y=1}', 'default_pos={x=10,y=5}')
+        source = replace(source, 'version=1,', 'version=2,')
         source = replace(source, 'local text_pen={fg=COLOR_BLACK,bg=COLOR_GREY}',
             'local text_pen={fg=COLOR_WHITE,bg=COLOR_BLACK}')
         source = replace(source, 'dc:fill(0,0,dc.width-1,bottom,{ch=32,fg=COLOR_BLACK,bg=COLOR_GREY})', [[
