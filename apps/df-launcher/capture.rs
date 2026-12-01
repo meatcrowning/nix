@@ -54,6 +54,8 @@ fn install_activity_observer() -> io::Result<()> {
 fn install_linux_shims() -> io::Result<()> {
     for (path, contents) in [
         ("dfhack-config/scripts/internal/df-launcher/ui-policy.lua", include_str!("shims/ui-policy.lua")),
+        ("dfhack-config/scripts/herald-button.lua", include_str!("shims/herald-button-ui.lua")),
+        ("dfhack-config/scripts/internal/df-launcher/toolbar.lua", include_str!("shims/toolbar.lua")),
         ("dfhack-config/scripts/dwarf-talk.lua", include_str!("shims/dwarf-talk-ui.lua")),
         ("dfhack-config/scripts/dwarf-talk-launcher.lua", include_str!("shims/dwarf-talk-launcher-ui.lua")),
         ("dfhack-config/scripts/detailed_weather.lua", include_str!("shims/detailed_weather-ui.lua")),

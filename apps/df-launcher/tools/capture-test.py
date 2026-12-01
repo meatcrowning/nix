@@ -60,6 +60,8 @@ with tempfile.TemporaryDirectory(prefix="df-ambience-capture-") as temporary:
             assert shim.read_text() == source.read_text()
             for installed, owned in (
                 ("internal/df-launcher/ui-policy.lua", "ui-policy.lua"),
+                ("internal/df-launcher/toolbar.lua", "toolbar.lua"),
+                ("herald-button.lua", "herald-button-ui.lua"),
                 ("dwarf-talk.lua", "dwarf-talk-ui.lua"),
                 ("dwarf-talk-launcher.lua", "dwarf-talk-launcher-ui.lua"),
                 ("detailed_weather.lua", "detailed_weather-ui.lua"),

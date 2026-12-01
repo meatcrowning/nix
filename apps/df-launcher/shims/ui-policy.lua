@@ -64,15 +64,54 @@ dfhack.onStateChange.ulnl_speech_clock = function(code)
     if code == SC_PAUSED or code == SC_UNPAUSED then speech_time() end
 end
 function scan_once(force)]])
-        source = replace(source, 'state.speech_until=dfhack.getTickCount()+4000',
-            'state.speech_until=speech_time()+math.min(20000, math.max(8000, #(state.speech_turn and state.speech_turn.text or "")*65))')
-        source = replace(source, 'not state.enabled or game_paused() then return end', 'not state.enabled then return end')
-        source = replace(source, 'if dfhack.getTickCount()<state.speech_until then', 'if speech_time()<state.speech_until then')
+        source = replace(source, 'state.speech_turn=emitted.turns and emitted.turns[1]\n            state.speech_until=dfhack.getTickCount()+4000', [[
+            state.speech_queue=state.speech_queue or {}
+            for _,turn in ipairs(emitted.turns or {}) do
+                state.speech_queue[#state.speech_queue+1]=turn
+            end
+            if not state.speech_turn then
+                state.speech_turn=table.remove(state.speech_queue,1)
+                state.speech_until=speech_time()+4000
+            end]])
+        source = replace(source, [[function speech_bubble()
+    if not state.speech_turn or not state.enabled or game_paused() then return end
+    if dfhack.getTickCount()<state.speech_until then return state.speech_turn end
+    state.speech_turn=nil
+end]], [[function speech_bubble()
+    if not state.enabled then return end
+    if not state.speech_turn or speech_time()>=state.speech_until then
+        state.speech_turn=table.remove(state.speech_queue or {},1)
+        state.speech_until=speech_time()+4000
+    end
+    return state.speech_turn
+end]])
+        source = source:gsub('state%.speech_turn=nil', 'state.speech_turn=nil;state.speech_queue={}')
+        source = replace(source, "auto_start=c.auto_start~=false,generation_mode='procedural'}",
+            "auto_start=c.auto_start~=false,generation_mode='procedural',ui_frame=c.ui_frame,ui_expanded=c.ui_expanded==true}")
+        source = replace(source, 'function TalkScreen:init()', [[function TalkScreen:init()
+    if not state.ui_frame and type(config.ui_frame)=='table' then
+        local frame={}
+        for _,key in ipairs{'l','r','t','b','w','h'} do
+            local value=config.ui_frame[key]
+            if type(value)=='number' and value==value and math.abs(value)<10000 then frame[key]=value end
+        end
+        if frame.w and frame.w>=50 and frame.h and frame.h>=22 then
+            state.ui_frame=frame;state.expanded=config.ui_expanded
+        end
+    end]])
+        source = replace(source, 'function place_journal(id)',
+            'function place_journal(id,reset)\n    if state.ui_frame and not reset then return end')
+        source = replace(source, '    place_journal(selected_id())\nend\nfunction TalkScreen:init()',
+            '    place_journal(selected_id(),true)\nend\nfunction TalkScreen:init()')
+        source = replace(source, 'if place_journal then place_journal(selected_id()) end',
+            'if place_journal then place_journal(selected_id(),true) end')
+        source = replace(source, '    save_history(false);view=nil', [[
+    if state.ui_frame then
+        config.ui_frame=core.copy(state.ui_frame);config.ui_expanded=state.expanded;save_config()
+    end
+    save_history(false);view=nil]])
     elseif name == 'dwarf-talk-launcher' then
-        -- Herald occupies the same four-column toolbar slot. Stack beneath it;
-        -- the native fortress-name header leaves no fourth slot to the right.
-        source = replace(source, 'default_pos={x=10,y=1}', 'default_pos={x=10,y=5}')
-        source = replace(source, 'version=1,', 'version=2,')
+        source = replace(source, 'version=1,', 'version=3,')
         source = replace(source, 'local text_pen={fg=COLOR_BLACK,bg=COLOR_GREY}',
             'local text_pen={fg=COLOR_WHITE,bg=COLOR_BLACK}')
         source = replace(source, 'dc:fill(0,0,dc.width-1,bottom,{ch=32,fg=COLOR_BLACK,bg=COLOR_GREY})', [[
@@ -85,6 +124,11 @@ function scan_once(force)]])
     for _,corner in ipairs{{0,0,218},{dc.width-1,0,191},{0,bottom,192},{dc.width-1,bottom,217}} do
         dc:seek(corner[1],corner[2]):char(corner[3],border)
     end]])
+    elseif name == 'herald-button' then
+        source = replace(source, 'default_pos     = {x=10, y=1},',
+            'version=1, default_pos={x=15,y=1},')
+        source = replace(source, '    HeraldButton.super.render(self, dc)',
+            "    reqscript('internal/df-launcher/toolbar').shrink_namebar(dfhack.screen,df.global.gps.dimx,df.global.init,df.global.gps.graphical_interface)\n    HeraldButton.super.render(self, dc)")
     elseif name == 'detailed_weather' then
         source = replace(source, 'self.frame.w, self.frame.h = tile.widest + 2, #tile.wrapped + 2', [=[
     self.frame.w, self.frame.h = tile.widest + 2, #tile.wrapped + 2
@@ -99,6 +143,7 @@ function scan_once(force)]])
     else
         bottom=13
     end
+    local minimap_bottom=bottom
     -- Petitions use a native 3x3 status light, with text alongside it.
     -- Match its actual rendered tiles so dismissed notices reserve no space.
     local petitions = gps.graphical_interface.texpos_petitions_light
@@ -126,7 +171,7 @@ function scan_once(force)]])
         notice_bottom(gps.screentexpos_top_anchored)
     end
     self.frame.l, self.frame.b = nil, nil
-    self.frame.r, self.frame.t = 2, bottom+1
+    self.frame.r, self.frame.t = 2, math.max(minimap_bottom+3,bottom+1)
     self:updateLayout()]=])
     end
     return source
