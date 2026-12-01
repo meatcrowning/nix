@@ -65,17 +65,25 @@ local env={state=state,math=math,table=table,ipairs=ipairs,SC_PAUSED=7,SC_UNPAUS
     game_paused=function() return paused end,
     dfhack={getTickCount=function() return now end,onStateChange={}}}
 local clock=assert(talk:match('(local speech_clock, speech_last, speech_paused.-)function scan_once'))
-local bubble=assert(talk:match('(function speech_bubble%(%)\n.-)local function stop_timer'))
+local bubble=assert(talk:match('(function speech_bubbles%(%)\n.-)local function stop_timer'))
 local lifecycle=assert(talk:match('(dfhack.onStateChange.dwarf_talk=function%(code%).-)if not state.model then'))
-local emission=assert(talk:match('(state.speech_turn=emitted.turns and emitted.turns%[1%]\n%s*state.speech_until=speech_time%(%)%+4000)'))
+local emission=assert(talk:match('(local turn=emitted.turns and emitted.turns%[1%].-)\n        end\n        inbox.add'))
 assert(load(clock..'\n'..bubble..'\nlocal function delivery_time() end\n'..lifecycle..
     '\nfunction emit(turns) local emitted={turns=turns}\n'..emission..'\nend', 'clock', 't', env))()
+local third={speaker_id=3,text='another conversation'}
 env.emit{first,second};assert(env.speech_bubble()==first)
-now=3999; assert(env.speech_bubble()==first)
+now=1000;env.emit{third,second}
+local turns=env.speech_bubbles()
+assert(#turns==2 and turns[1]==first and turns[2]==third)
+now=3999;assert(#env.speech_bubbles()==2)
 paused=true; env.dfhack.onStateChange.ulnl_speech_clock(7); env.dfhack.onStateChange.dwarf_talk(7)
-now=120000; assert(env.speech_bubble()==first)
+now=120000;assert(#env.speech_bubbles()==2)
 paused=false; env.dfhack.onStateChange.ulnl_speech_clock(8); env.dfhack.onStateChange.dwarf_talk(8)
-now=120001; assert(env.speech_bubble()==nil) -- the other turns stay journal-only
+now=120001;turns=env.speech_bubbles()
+assert(#turns==1 and turns[1]==third) -- the second conversation has its own expiry
+now=121001;assert(#env.speech_bubbles()==0) -- later turns remain journal-only
+env.emit{first,second};state.enabled=false;assert(#env.speech_bubbles()==0)
+state.enabled=true;assert(#env.speech_bubbles()==0)
 -- Execute the real restore/dismiss paths with a persisted frame across fresh states.
 local function copy(t) local out={};for k,v in pairs(t) do out[k]=v end;return out end
 local config={}
@@ -127,3 +135,39 @@ local scan_env={HOVER_TOP=3,HOVER_SEARCH_ROWS=14,math=math,
 local find_box=assert(load(scan..'\nreturn find_hover_box', 'tall-hover', 't', scan_env))()
 local left,last=find_box(80)
 assert(left==46 and last==24)
+
+-- Execute the actual batch and graphics paint paths against a scratch top layer.
+local batch=assert(launcher:match('(function SpeechBubble:render%(dc%).-)OVERLAY_WIDGETS='))
+local render_turn=assert(launcher:match('(function SpeechBubble:render_turn.-)\nfunction SpeechBubble:render%(dc%)'))
+local paint=assert(launcher:match('(local function paint_speech.-)function SpeechBubble:render_turn'))
+local gps={dimx=80,dimy=40,top_in_use=false,screentexpos_top={}}
+local active={first,third}
+local made,cleared=0,0
+local class={}
+class.__index=class
+function class:clear_atlases() cleared=cleared+1 end
+function class:speech_atlas()
+    local tiles={};for i=1,18 do tiles[i]=1 end
+    return {width=6,height=3,handles={101},tiles=tiles,texpos={}}
+end
+setmetatable(class,{__call=function()
+    made=made+1
+    return setmetatable({subviews={bubble={subviews={generated_speech={}}}}},class)
+end})
+local graphics=setmetatable({SpeechBubble=class,df={global={gps=gps}},
+    talk_module={speech_bubbles=function() return active end},
+    speaker_position=function(id) return id==1 and 20 or 50,20,21 end,
+    dfhack={screen={inGraphicsMode=function() return true end},textures={
+        createTileset=function() end,deleteHandle=function() end,
+        getTexposByHandle=function(h) return h end}}}, {__index=_G})
+assert(load(paint..render_turn..batch,'simultaneous-speech','t',graphics))()
+local overlay=setmetatable({},class)
+local dc={width=80,height=40,x1=0,y1=0}
+overlay:render(dc)
+assert(made==2 and gps.top_in_use)
+assert(gps.screentexpos_top[17*40+17]==101 and gps.screentexpos_top[47*40+17]==101)
+gps.top_in_use=false;active={third};overlay:render(dc)
+assert(made==2 and cleared==1 and overlay.bubbles[first]==nil)
+gps.top_in_use=false;active={};overlay:render(dc)
+assert(cleared==2 and next(overlay.bubbles)==nil)
+print('Concurrent first-turn graphics, independent expiry and atlas cleanup passed')

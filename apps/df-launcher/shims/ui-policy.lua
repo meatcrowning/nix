@@ -64,10 +64,32 @@ dfhack.onStateChange.ulnl_speech_clock = function(code)
     if code == SC_PAUSED or code == SC_UNPAUSED then speech_time() end
 end
 function scan_once(force)]])
-        source = replace(source, 'state.speech_until=dfhack.getTickCount()+4000',
-            'state.speech_until=speech_time()+4000')
-        source = replace(source, 'not state.enabled or game_paused() then return end', 'not state.enabled then return end')
-        source = replace(source, 'if dfhack.getTickCount()<state.speech_until then', 'if speech_time()<state.speech_until then')
+        source = replace(source, [[state.speech_turn=emitted.turns and emitted.turns[1]
+            state.speech_until=dfhack.getTickCount()+4000]], [[local turn=emitted.turns and emitted.turns[1]
+            if turn then
+                speech_bubbles() -- prune expired entries even while the overlay is hidden
+                table.insert(state.speech_bubbles,{turn=turn,until_time=speech_time()+4000})
+            end]])
+        source = replace(source, [[function speech_bubble()
+    if not state.speech_turn or not state.enabled or game_paused() then return end
+    if dfhack.getTickCount()<state.speech_until then return state.speech_turn end
+    state.speech_turn=nil
+end]], [[function speech_bubbles()
+    local turns,active={},{}
+    local now=speech_time()
+    for _,entry in ipairs(state.speech_bubbles or {}) do
+        if state.enabled and now<entry.until_time then
+            active[#active+1]=entry;turns[#turns+1]=entry.turn
+        end
+    end
+    state.speech_bubbles=active
+    return turns
+end
+function speech_bubble()
+    return speech_bubbles()[1]
+end]])
+        -- Preserve all existing disable/reset/unload cleanup sites.
+        source=source:gsub('state%.speech_turn=nil','state.speech_bubbles=nil')
         source = replace(source, "auto_start=c.auto_start~=false,generation_mode='procedural'}",
             "auto_start=c.auto_start~=false,generation_mode='procedural',ui_frame=c.ui_frame,ui_expanded=c.ui_expanded==true}")
         source = replace(source, 'function TalkScreen:init()', [[function TalkScreen:init()
@@ -93,6 +115,39 @@ function scan_once(force)]])
     end
     save_history(false);view=nil]])
     elseif name == 'dwarf-talk-launcher' then
+        source=replace(source, [[function SpeechBubble:render(dc)
+    talk_module=talk_module or reqscript('dwarf-talk')
+    local turn=talk_module.speech_bubble and talk_module.speech_bubble()]], [[function SpeechBubble:render_turn(dc,turn)]])
+        source=replace(source, '    if gps.top_in_use then return end\n    local left,top=',
+            '    local left,top=')
+        source=replace(source, '        if df.global.gps.top_in_use then return end\n', '')
+        source=replace(source, [[function SpeechBubble:overlay_ondisable()
+    self:clear_atlases()
+end]], [[function SpeechBubble:overlay_ondisable()
+    self:clear_atlases()
+    for _,bubble in pairs(self.bubbles or {}) do bubble:clear_atlases() end
+    self.bubbles=nil
+end]])
+        source=replace(source, 'OVERLAY_WIDGETS={button=TalkLauncher', [[
+function SpeechBubble:render(dc)
+    talk_module=talk_module or reqscript('dwarf-talk')
+    local turns=talk_module.speech_bubbles and talk_module.speech_bubbles() or {}
+    local active={}
+    for _,turn in ipairs(turns) do active[turn]=true end
+    self.bubbles=self.bubbles or {}
+    for turn,bubble in pairs(self.bubbles) do
+        if not active[turn] then bubble:clear_atlases();self.bubbles[turn]=nil end
+    end
+    -- Claim the top layer once for the whole batch, not once per conversation.
+    if df.global.gps.top_in_use then return end
+    for _,turn in ipairs(turns) do
+        local bubble=self.bubbles[turn]
+        if not bubble then bubble=SpeechBubble{};self.bubbles[turn]=bubble end
+        bubble:render_turn(dc,turn)
+    end
+end
+
+OVERLAY_WIDGETS={button=TalkLauncher]])
         source = replace(source, 'version=1,', 'version=3,')
         source = replace(source, 'local text_pen={fg=COLOR_BLACK,bg=COLOR_GREY}',
             'local text_pen={fg=COLOR_WHITE,bg=COLOR_BLACK}')
