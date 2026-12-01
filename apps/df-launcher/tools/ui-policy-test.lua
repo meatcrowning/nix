@@ -171,3 +171,20 @@ assert(made==2 and cleared==1 and overlay.bubbles[first]==nil)
 gps.top_in_use=false;active={};overlay:render(dc)
 assert(cleared==2 and next(overlay.bubbles)==nil)
 print('Concurrent first-turn graphics, independent expiry and atlas cleanup passed')
+-- Input forgets the cached plain-map answer, so a click that opens a sheet
+-- hides the environmental box on the next frame rather than 100 ms later.
+local cached=assert(weather:match('(local PLAIN_MAP_MS.-return plain_map_known\nend)'))
+local input=assert(weather:match('(function TileInfoOverlay:onInput%(%).-\nend)'))
+local ms,open=0,false
+local plain_env={TileInfoOverlay={},pairs=pairs,ipairs=ipairs,type=type,pcall=pcall,
+    clock_ms=function() return ms end,
+    df={global={game={main_interface={}}}},
+    dfhack={isMapLoaded=function() return true end,
+        gui={matchFocusString=function() return not open end}}}
+assert(load(cached..'\n'..input..
+    '\nfunction check() return plain_map() end','plain','t',plain_env))()
+assert(plain_env.check()==true)
+open=true;ms=10;assert(plain_env.check()==true) -- cached without input
+assert(plain_env.TileInfoOverlay.onInput()==false)
+assert(plain_env.check()==false)
+print('Environmental box hides on the frame after input')
