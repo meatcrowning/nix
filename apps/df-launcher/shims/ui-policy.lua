@@ -54,7 +54,7 @@ function scan_once(force)]])
         dc:seek(corner[1],corner[2]):char(corner[3],border)
     end]])
     elseif name == 'detailed_weather' then
-        source = replace(source, 'self.frame.w, self.frame.h = tile.widest + 2, #tile.wrapped + 2', [[
+        source = replace(source, 'self.frame.w, self.frame.h = tile.widest + 2, #tile.wrapped + 2', [=[
     self.frame.w, self.frame.h = tile.widest + 2, #tile.wrapped + 2
     -- The minimap is one anchored texture at the top right. Follow its actual
     -- bottom instead of assuming a fixed UI scale or minimap height.
@@ -67,9 +67,35 @@ function scan_once(force)]])
     else
         bottom=13
     end
+    -- Petitions use a native 3x3 status light, with text alongside it.
+    -- Match its actual rendered tiles so dismissed notices reserve no space.
+    local petitions = gps.graphical_interface.texpos_petitions_light
+    local notice_tiles = {}
+    for x=0,2 do
+        for y=0,2 do
+            local tile = petitions[x][y]
+            if tile > 0 then notice_tiles[tile] = true end
+        end
+    end
+    local function notice_bottom(layer)
+        if not layer then return end
+        for x=math.max(0, right-1-self.frame.w),right-2 do
+            for y=bottom+1,gps.dimy-1 do
+                if notice_tiles[layer[x*gps.dimy+y]] then bottom=math.max(bottom,y) end
+            end
+        end
+    end
+    notice_bottom(gps.screentexpos)
+    notice_bottom(gps.screentexpos_lower)
+    notice_bottom(anchors)
+    if gps.top_in_use then
+        notice_bottom(gps.screentexpos_top)
+        notice_bottom(gps.screentexpos_top_lower)
+        notice_bottom(gps.screentexpos_top_anchored)
+    end
     self.frame.l, self.frame.b = nil, nil
     self.frame.r, self.frame.t = 2, bottom+1
-    self:updateLayout()]])
+    self:updateLayout()]=])
     end
     return source
 end
