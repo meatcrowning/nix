@@ -36,3 +36,30 @@ assert(cells[38*10]==population and cells[42*10+1]==control)
 local count=writes
 env.shrink_namebar(screen,80);assert(writes==count)
 print('Modded native header shortening and unchanged HUD controls passed')
+
+-- Wealth tooltip follows the new HUD edge and ignores Herald's hover strip.
+local grid={}
+local function set(x,y,p) grid[x*40+y]=p end
+local function wealth()
+    grid={}
+    for x=0,79 do for y=0,39 do set(x,y,{tile=0,ch=0}) end end
+    for y=4,17 do
+        set(12,y,{tile=100,ch=0});set(52,y,{tile=101,ch=0})
+        for x=13,51 do set(x,y,{tile=900,ch=0}) end
+    end
+    local title='Created Wealth:'
+    for i=1,#title do set(13+i,5,{tile=900,ch=title:byte(i),fg=7,bg=0}) end
+    set(12,18,{tile=102,ch=0});set(52,18,{tile=103,ch=0})
+    for x=13,51 do set(x,18,{tile=104,ch=0}) end
+end
+local mx=22
+local tooltip={getWindowSize=function() return 80,40 end,
+    getMousePos=function() return mx,1 end,
+    readTile=function(x,y) return grid[x*40+y] end,
+    paintTile=function(p,x,y) set(x,y,p) end}
+wealth();env.shrink_namebar(tooltip,80)
+assert(grid[20*40+5].tile==100 and grid[22*40+5].ch==67)
+assert(grid[60*40+18].tile==103 and grid[12*40+5].tile==0)
+mx=18;wealth();env.shrink_namebar(tooltip,80)
+for x=12,60 do for y=4,18 do assert(grid[x*40+y].tile==0) end end
+print('Wealth frame alignment and Herald hover exclusion passed')
