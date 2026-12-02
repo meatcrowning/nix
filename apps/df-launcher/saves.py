@@ -146,8 +146,13 @@ def receive(root, stream, source):
             destination = root / folder.name
             if destination.exists():
                 destination = root / f'{folder.name[:100]}-from-{source}-{identity[:12]}'
-            if destination.exists():
-                raise RuntimeError('Conflicting save destination; original preserved.')
+            # A previously imported conflict may have been played or edited locally.
+            # Its old hash remains in its name, but it is no longer the same content.
+            candidate = destination
+            suffix = 2
+            while destination.exists() or destination.is_symlink():
+                destination = root / f'{candidate.name}-{suffix}'
+                suffix += 1
             folder.rename(destination)
             known.add(identity)
             count += 1
@@ -188,6 +193,17 @@ def game_running():
         except (FileNotFoundError, PermissionError, ProcessLookupError):
             pass
     return False
+
+
+def remote(command, **kwargs):
+    # Keep peer/SSH diagnostics: a busy game and a failed transfer need different remedies.
+    with tempfile.TemporaryFile() as errors:
+        try:
+            return subprocess.run(command, stderr=errors, check=True, timeout=300, **kwargs)
+        except subprocess.CalledProcessError as error:
+            errors.seek(0)
+            detail = errors.read().decode(errors='replace').strip()
+            raise RuntimeError(detail or f'Remote save helper exited with code {error.returncode}.') from None
 
 
 def main():
@@ -260,9 +276,7 @@ def main():
                 raise RuntimeError('Automatic sync is configured for top and book only.')
             ssh = ['ssh', '-oBatchMode=yes', '-oConnectTimeout=5', '-oServerAliveInterval=10',
                    '-oServerAliveCountMax=2', peer, '/etc/profiles/per-user/lam/bin/df-launcher-saves']
-            with tempfile.TemporaryFile() as errors:
-                manifest = subprocess.run([*ssh, 'manifest'], stdout=subprocess.PIPE, stderr=errors,
-                                          check=True, timeout=300).stdout.decode().strip()
+            manifest = remote([*ssh, 'manifest'], stdout=subprocess.PIPE).stdout.decode().strip()
             if not manifest.startswith('ulnl-saves-v2:'):
                 raise RuntimeError('Update ULNL on the other host before syncing provenance.')
             remote_known = set(manifest.removeprefix('ulnl-saves-v2:').split(','))
@@ -270,16 +284,15 @@ def main():
                    for value in remote_known if value):
                 raise RuntimeError('Invalid remote save manifest.')
             local_known = ','.join(sorted({digest(folder) for folder in folders(root)} | ignored()))
-            with tempfile.TemporaryFile() as incoming, tempfile.TemporaryFile() as errors:
+            with tempfile.TemporaryFile() as incoming:
                 command = [*ssh, 'export'] + ([local_known] if local_known else [])
-                subprocess.run(command, stdout=incoming, stderr=errors, check=True, timeout=300)
+                remote(command, stdout=incoming)
                 incoming.seek(0)
                 count = receive(root, incoming, peer)
-            with tempfile.TemporaryFile() as outgoing, tempfile.TemporaryFile() as errors:
+            with tempfile.TemporaryFile() as outgoing:
                 export(root, outgoing, remote_known)
                 outgoing.seek(0)
-                subprocess.run([*ssh, 'receive'], stdin=outgoing, stdout=subprocess.DEVNULL,
-                               stderr=errors, check=True, timeout=300)
+                remote([*ssh, 'receive'], stdin=outgoing, stdout=subprocess.DEVNULL)
             display_peer = 'air' if peer == 'book' else 'top'
             print(f'Saves synced with {display_peer}; {count} received.')
         else:
@@ -295,7 +308,7 @@ if __name__ == '__main__':
         action = sys.argv[1] if len(sys.argv) > 1 else ''
         label = {'options': 'Could not save game options', 'options-list': 'Could not read game options',
                  'inspect': 'Could not read enabled mods'}.get(action,
-                 'Save sync unavailable; is your other computer on?' if action in ('sync', 'export', 'receive', 'manifest')
+                 'Save sync unavailable' if action in ('sync', 'export', 'receive', 'manifest')
                  else 'Could not update saves')
-        print(label if label.startswith('Save sync unavailable;') else f'{label}. {detail}', file=sys.stderr)
+        print(f'{label}. {detail}', file=sys.stderr)
         sys.exit(1)

@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 import tarfile
 import tempfile
+import sys
 
 # The digest cache and ignore list live under HOME; keep both in scratch.
 home = tempfile.TemporaryDirectory()
@@ -44,6 +45,15 @@ with tempfile.TemporaryDirectory() as temporary:
     assert saves.receive(book, archive(top), 'top') == 0
     assert saves.receive(top, archive(book), 'book') == 0
     assert len(saves.folders(top)) == 2
+    # Reimport an old version after its conflict copy has itself changed.
+    identity = saves.digest(world)
+    collision = book / f'region1-from-top-{identity[:12]}'
+    assert collision.exists()
+    (collision / 'world.sav').write_bytes(b'played imported conflict')
+    assert saves.receive(book, archive(top), 'top') == 1
+    assert (collision / 'world.sav').read_bytes() == b'played imported conflict'
+    assert saves.digest(book / (collision.name + '-2')) == identity
+    assert saves.receive(book, archive(top), 'top') == 0
     for name, kind in [('../escape', tarfile.REGTYPE), ('/absolute', tarfile.REGTYPE),
                        ('region/link', tarfile.SYMTYPE), ('current/world.sav', tarfile.REGTYPE)]:
         stream = io.BytesIO()
@@ -100,3 +110,14 @@ with tempfile.TemporaryDirectory() as temporary:
     saves._digests = None
     assert saves.digest(cached) != first
 print('save round-trip, idempotence, conflicting progress, digest cache and unsafe archives passed')
+
+# Real child failures retain diagnostics instead of blaming connectivity.
+try:
+    saves.remote([sys.executable, '-c',
+                  'import sys; print("save lock is busy", file=sys.stderr); sys.exit(1)'])
+except RuntimeError as error:
+    assert str(error) == 'save lock is busy', str(error)
+else:
+    raise AssertionError('remote failure was swallowed')
+assert saves.remote([sys.executable, '-c', 'pass']).returncode == 0
+print('remote save diagnostics passed')
