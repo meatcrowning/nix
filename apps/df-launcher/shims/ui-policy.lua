@@ -187,16 +187,17 @@ end
             'df.global.gps.dimy - 2 do')
         source=replace(source, '        elseif last then\n            break',
             '        elseif last or y >= HOVER_TOP + 5 then\n            break')
-        -- plain_map() caches for 100 ms, so a click that opens a sheet left
-        -- the box drawn over it. Input recomputes it on the next frame.
-        source=replace(source, 'local function plain_map()',
-            'local function forget_plain_map() plain_map_until = 0 end\nlocal function plain_map()')
-        source=replace(source, '-- STAGE TIMING:', [[function TileInfoOverlay:onInput()
-    forget_plain_map()
-    return false
-end
-
--- STAGE TIMING:]])
+        local click_fix = 'ulnl-weather-click-fix'
+        if dfhack then
+            if not dfhack.findScript(click_fix) and dfhack.isMapLoaded() then
+                -- Older saves can opt in via a local script alias keyed by save folder.
+                local save = dfhack.getSavePath():match('/([%w_-]+)$')
+                if save then click_fix = click_fix .. '-' .. save end
+            end
+            if dfhack.findScript(click_fix) then
+                source = reqscript(click_fix).patch(source, replace)
+            end
+        end
         source=replace(source, 'tile_info = TileInfoOverlay, tile_panel = TilePanelOverlay',
             'tile_info = TileInfoOverlay')
         source=replace(source, [[desc = 'Names fallen fruit and seeds as spatter in the game\'s hover box.',]],

@@ -45,6 +45,23 @@ local talk=patched('dwarf-talk','3824721212/scripts_modinstalled/dwarf-talk.lua'
 local launcher=patched('dwarf-talk-launcher','3824721212/scripts_modinstalled/dwarf-talk-launcher.lua')
 local herald=patched('herald-button','3682900869/scripts_modinstalled/herald-button.lua')
 local weather=patched('detailed_weather','3838268998/scripts_modactive/detailed_weather.lua')
+assert(not weather:find('function TileInfoOverlay:onInput()',1,true))
+local click_fix = 'ulnl-weather-click-fix'
+local mod = {}
+assert(loadfile('apps/df-launcher/weather-click-fix/scripts_modactive/'..click_fix..'.lua','t',mod))()
+helper_env.dfhack={findScript=function(name) assert(name==click_fix); return name..'.lua' end}
+helper_env.reqscript=function(name) assert(name==click_fix); return mod end
+weather=patched('detailed_weather','3838268998/scripts_modactive/detailed_weather.lua')
+local active_mod_weather = weather
+helper_env.dfhack={
+    findScript=function(name) if name==click_fix..'-old-save' then return name..'.lua' end end,
+    isMapLoaded=function() return true end,
+    getSavePath=function() return '/game/save/old-save' end,
+}
+helper_env.reqscript=function(name) assert(name==click_fix..'-old-save'); return mod end
+assert(patched('detailed_weather','3838268998/scripts_modactive/detailed_weather.lua')==active_mod_weather)
+helper_env.dfhack=nil
+helper_env.reqscript=nil
 local install=assert(talk:match('(local function workshop_install%(%)\n.-\nend)'))
 assert(assert(load(install..'\nreturn workshop_install()',
     '@/mods/dwarf-talk/scripts_modinstalled/dwarf-talk.lua','t',

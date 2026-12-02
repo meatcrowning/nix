@@ -148,10 +148,17 @@ in
       run install -m 755 "${classicMusic}/lib/classic-music.so" "$capture_dir/classic-music.so.new"
       run mv -T "$capture_dir/classic-music.so.new" "$capture_dir/classic-music.so"
     fi
+    installWeatherClickFix() {
+      local target="$1/ulnl_weather_click_fix (1)"
+      run install -Dm644 ${../../apps/df-launcher/weather-click-fix/info.txt} "$target/info.txt"
+      run install -Dm644 ${../../apps/df-launcher/weather-click-fix/scripts_modactive/ulnl-weather-click-fix.lua} \
+        "$target/scripts_modactive/ulnl-weather-click-fix.lua"
+    }
     # Mod metadata is shared; music stays in DF's original bundled files.
     for root in "$HOME/.local/share/Bay 12 Games/Dwarf Fortress" \
       "$HOME/.local/share/Steam/steamapps/common/Dwarf Fortress"; do
       if [ -d "$root" ]; then
+        installWeatherClickFix "$root/mods"
         run mkdir -p "$root/mods/ulnl_classic_music (1)"
         run install -m 644 ${../../apps/df-launcher/classic-music/info.txt} "$root/mods/ulnl_classic_music (1)/info.txt"
         # Repair our earlier rejected metadata in place; DF reserves classic* IDs.
@@ -162,6 +169,7 @@ in
     done
     game="$HOME/.local/share/Steam/steamapps/common/Dwarf Fortress"
     if [ -d "$game" ]; then
+      installWeatherClickFix "$game/data/installed_mods"
       run mkdir -p "$game/data/installed_mods/ulnl_classic_music (1)"
       run install -m 644 ${../../apps/df-launcher/classic-music/info.txt} "$game/data/installed_mods/ulnl_classic_music (1)/info.txt"
       if [ -f "$game/data/installed_mods/classic_df_music (1)/info.txt" ]; then
