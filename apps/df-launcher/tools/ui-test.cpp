@@ -213,7 +213,19 @@ int main(int argc, char **argv)
                 poll->stop();
                 delete attempts;
                 puts("offscreen shared Workshop footer, focus painting, column persistence and save menus passed");
-                qApp->quit();
+                if (qEnvironmentVariable("DF_UI_TEST_PASS") == "2") {
+                    QFile holdSync(qEnvironmentVariable("DF_UI_TEST_HOME") + "/hold-sync");
+                    Q_ASSERT(holdSync.open(QIODevice::WriteOnly));
+                    holdSync.close();
+                    tree->itemActivated(row, 0);
+                    Q_ASSERT(status->text() == "Syncing saves…");
+                    bool syncRunning = false;
+                    for (auto *process : window->findChildren<QProcess *>())
+                        if (process->arguments() == QStringList{"sync"})
+                            syncRunning = process->waitForStarted(2000);
+                    Q_ASSERT(syncRunning);
+                }
+                window->close();
             });
             poll->start(50);
         }, Qt::QueuedConnection);

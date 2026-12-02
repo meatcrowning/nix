@@ -12,7 +12,11 @@ DF_UI_TEST_PYTHON=$(command -v python3)
 mkdir -p "$scratch/bin"
 cat > "$scratch/bin/df-launcher-saves" <<'HELPER'
 #!/bin/sh
-if [ "$1" = sync ]; then echo 'Saves synced.'; exit 0; fi
+if [ "$1" = sync ]; then
+    if [ -f "$DF_UI_TEST_HOME/hold-sync" ]; then exec sleep 30; fi
+    echo 'Saves synced.'
+    exit 0
+fi
 exec "$DF_UI_TEST_PYTHON" -B "$DF_UI_TEST_ROOT/apps/df-launcher/saves.py" "$@"
 HELPER
 chmod 700 "$scratch/bin/df-launcher-saves"

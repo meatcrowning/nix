@@ -1151,5 +1151,9 @@ int main(int argc, char **argv)
         settings.setValue("saveColumns", saves->header()->saveState());
     });
     window.show();
-    return app.exec();
+    const int result = app.exec();
+    // QProcess destruction can emit finished while its receiver is being torn down.
+    for (auto *process : {sync, manager, inspector})
+        process->disconnect(&window);
+    return result;
 }

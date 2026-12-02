@@ -146,6 +146,9 @@ public:
         if (!check)
             worker->start("df-launcher-saves", {"options-list"});
     }
+    ~GameOptions() override {
+        worker->disconnect(this);
+    }
     void setGameBusy(bool busy) {
         blocked = busy;
         apply->setEnabled(!busy && !loading && !fields.isEmpty() && worker->state() == QProcess::NotRunning);
