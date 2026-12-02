@@ -51,3 +51,19 @@ end
 assert(loading, table.concat(messages, '\n'))
 assert(messages[#messages] == 'Dwarf Fortress is loading wanted')
 print('Automatic save selection: forked timelines, clamped cards and sibling names passed')
+
+-- A missing conflict name and a visible older sibling must never trigger the
+-- positional fallback, even when the game reports the requested list index.
+environment.DF_LAUNCHER_SAVE = 'wanted-from-top-1'
+dfhack.df_launcher_save_started = nil
+title.mode = mode.CONTINUE_ACTIVE
+loading = false
+rows = {[1] = 'Folder: wanted'}
+dofile(script)
+while #queue > 0 do
+    title.scroll_position_game_choice = 2
+    table.remove(queue, 1)()
+end
+assert(not loading, 'clicked a different save when the requested folder was missing')
+assert(messages[#messages]:find('choose the save in the game menu', 1, true))
+print('Automatic save selection leaves missing folder names for manual selection')

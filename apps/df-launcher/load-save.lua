@@ -46,17 +46,14 @@ local function click_row(title, label, index)
     end
 end
 
--- Save cards print their folder name. Prefer the card whose visible name is
+-- Save cards print their folder name. Click only a card whose visible name is
 -- the requested folder: list indices and scroll clamping have drifted from
 -- the rendered order, opening a sibling such as NAME-from-HOST instead.
-local function click_folder(title, index)
+-- Leave the menu open if the full name is missing or ambiguous.
+local function click_folder(title)
     local label = 'Folder: '
     local width, height = dfhack.screen.getWindowSize()
-    local known = {}
-    for _, entry in ipairs(title.savegame_header_game) do
-        known[folder(entry.full_path) or ''] = true
-    end
-    local exact, prefixes = nil, {}
+    local hit
     for y = 0, height - 1 do
         local row = {}
         for x = 0, width - 1 do
@@ -71,20 +68,14 @@ local function click_folder(title, index)
             if not x then break end
             local name = row:sub(x + #label):match('^(.-)%s%s') or row:sub(x + #label)
             name = name:gsub('%s+$', '')
-            local shown = name:gsub('%.%.%.$', '')
             if name == save then
-                exact = exact or {x = x, y = y}
-            -- A shown name that is another save's folder is that save, not
-            -- a truncated form of the requested one.
-            elseif shown ~= '' and not known[shown] and save:sub(1, #shown) == shown then
-                prefixes[#prefixes + 1] = {x = x, y = y, length = #shown}
+                if hit then return false end
+                hit = {x = x, y = y}
             end
             start = x + #label
         end
     end
-    local hit = exact
-    if not hit and #prefixes == 1 then hit = prefixes[1] end
-    if not hit then return click_row(title, label, index) end
+    if not hit then return false end
     local gps = df.global.gps
     local old_x, old_y = gps.mouse_x, gps.mouse_y
     gps.mouse_x, gps.mouse_y = hit.x - 1, hit.y
@@ -141,7 +132,7 @@ local function advance()
             assert(save_index, 'save is missing from its world menu')
             title.scroll_position_game_choice = save_index
         else
-            click_folder(title, save_index - title.scroll_position_game_choice)
+            click_folder(title)
         end
     end
 end
@@ -151,7 +142,7 @@ local function poll(tries)
     local ok, done = pcall(advance)
     if not ok or (not done and tries == 0) then
         dfhack.onStateChange.df_launcher_load_save = nil
-        report(('Could not automatically load %s: %s'):format(save, ok and 'the game menu did not respond' or done))
+        report(('Could not automatically load %s: %s'):format(save, ok and 'the requested card could not be selected; choose the save in the game menu' or done))
     elseif not done then
         dfhack.timeout(5, 'frames', function() poll(tries - 1) end)
     end
