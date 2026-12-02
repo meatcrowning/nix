@@ -675,7 +675,7 @@ int main(int argc, char **argv)
         sync->start("df-launcher-saves", {"sync"});
     };
     const auto startGame = [&](const QString &save, bool generateWorld = false) {
-        if (running || managing)
+        if (running || managing || pendingLaunch)
             return;
         if (!launchAfterSync) {
             pendingSave = save;
