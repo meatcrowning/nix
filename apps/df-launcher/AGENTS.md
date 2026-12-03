@@ -63,10 +63,10 @@ init files, apply only changed controls, preserve unrelated preferences, and
 back up files before replacement. The Apply tooltip explains next-launch
 application and backups; keep that standing notice out of the form.
 
-`mute-job-cancellation.lua` removes only CANCEL_JOB from Audible Alerts' JOB_CANCEL
-sound mappings. Capture installs it and its on-map-load init independently of
-the ambience switch on both hosts. Keep cancellation announcements and other
-sound mappings intact.
+`mute-job-cancellation.lua` removes the six announcement mappings that share
+Audible Alerts' JOB_CANCEL chime. Capture installs it and its on-map-load init
+independently of the ambience switch on both hosts. Keep the announcements
+and other sound mappings intact.
 
 `classic-music/` is the selectable `ulnl_classic_music` module, with no simulation
 raws. `classic-music.lua` classifies native screen chains and enables playback
