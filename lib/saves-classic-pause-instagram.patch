@@ -1,0 +1,63 @@
+--- a/src/ingest.rs
++++ b/src/ingest.rs
+@@ -131,6 +131,9 @@
+     let none = dir.join(format!("{source}-{author}.none"));
+     if target.is_file() {
+         return Ok(serde_json::json!({"path": target}));
++    }
++    if source == "instagram" {
++        return Ok(serde_json::json!({}));
+     }
+     // Older index entries carry no profile link; the handle is enough to find one.
+     let profile = match s(&request["profile"]) {
+@@ -560,6 +563,7 @@
+     Ok(())
+ }
+ pub fn fetch(root: &Path, source: &str) -> Result<()> {
++    anyhow::ensure!(source != "instagram", "Instagram pulls are temporarily paused");
+     anyhow::ensure!(
+         source == "all" || SOURCES.contains(&source),
+         "Unknown source {source}"
+@@ -576,7 +580,7 @@
+     for site in SOURCES
+         .iter()
+         .copied()
+-        .filter(|s| source == "all" || *s == source)
++        .filter(|s| *s != "instagram" && (source == "all" || *s == source))
+     {
+         let result = match site {
+             "twitter" | "instagram" => {
+@@ -738,6 +742,7 @@
+ /// Search the sites for `q` and bring the results into Following. Prints
+ /// "found <uid>" for each result so the app can show just those.
+ pub fn search_sites(root: &Path, q: &str, sources: &[&str]) -> Result<()> {
++    anyhow::ensure!(sources != ["instagram"], "Instagram pulls are temporarily paused");
+     let q = q.trim();
+     anyhow::ensure!(!q.is_empty() && q.len() <= 200 && !q.contains('\n'), "Search for a few words");
+     let data = root.join("data/following");
+@@ -831,15 +836,11 @@
+                 if let Err(e) = result { failures.lock().unwrap().push(format!("SoundCloud: {e:#}")); }
+             });
+         }
+-        // X search, and Instagram for a single word as a hashtag. gallery-dl prints
+-        // each file it saves or already has; text-only posts show up as new records.
++        // gallery-dl prints each file it saves or already has; text-only posts
++        // show up as new records.
+         let mut galleries = Vec::new();
+         if wanted("twitter") {
+             galleries.push(("twitter", format!("https://x.com/search?q={}&f=live", percent(q)), "1-40"));
+-        }
+-        let tag = q.trim_start_matches('#');
+-        if wanted("instagram") && !tag.is_empty() && tag.chars().all(|c| c.is_alphanumeric() || c == '_') {
+-            galleries.push(("instagram", format!("https://www.instagram.com/explore/tags/{tag}/"), "1-24"));
+         }
+         for (site, url, range) in galleries {
+             let data = &data;
+@@ -1113,6 +1114,7 @@
+ /// position of the batch's first post on the site, newest first, so scrolling
+ /// past the end of an account view can ask for the next, older batch.
+ pub fn account(root: &Path, source: &str, author: &str, profile: &str, start: usize) -> Result<()> {
++    anyhow::ensure!(source != "instagram", "Instagram pulls are temporarily paused");
+     let start = start.max(1);
+     anyhow::ensure!(
+         !author.is_empty()

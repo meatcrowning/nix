@@ -14,6 +14,7 @@ stdenv.mkDerivation {
   inherit src;
   patches = [ ./saves-instagram.patch ./saves-bookmark-order.patch ] ++ lib.optionals classic [
     ./saves-classic-popup.patch ./saves-classic-previews.patch ./saves-classic-progress.patch
+    ./saves-classic-pause-instagram.patch
   ] ++ lib.optional (classic && cross) ./saves-classic-air-scroll.patch;
   cargoDeps = importCargoLock { lockFile = "${src}/Cargo.lock"; };
   nativeBuildInputs = [ cmake cargo rustc cargoSetupHook wrapQtAppsHook ];
