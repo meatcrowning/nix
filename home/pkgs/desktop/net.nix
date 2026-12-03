@@ -15,7 +15,7 @@ in
       #!${pkgs.runtimeShell}
       # Tune Vivaldi's Wayland trackpad scroll distance separately from Plasma.
       case ":''${XDG_CURRENT_DESKTOP:-}:" in
-        *:KDE:*) set -- --enable-features=WaylandUnscaledTouchpadScrolling:scroll_scaling_factor/2.0 "$@" ;;
+        *:KDE:*) set -- --enable-features=WaylandUnscaledTouchpadScrolling:scroll_scaling_factor/20.0 "$@" ;;
       esac
       exec ${config.home.profileDirectory}/bin/vivaldi "$@"
     '';
