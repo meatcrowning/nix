@@ -13,9 +13,12 @@ in
     executable = true;
     text = ''
       #!${pkgs.runtimeShell}
-      # Tune Vivaldi's Wayland trackpad drag and enable Chromium's edge bounce.
       case ":''${XDG_CURRENT_DESKTOP:-}:" in
-        *:KDE:*) set -- --enable-features=WaylandUnscaledTouchpadScrolling:scroll_scaling_factor/18.0,ElasticOverscroll "$@" ;;
+        *:KDE:*)
+          # The exponential fling curve coasts longer at low release velocities.
+          set -- --enable-features=WaylandUnscaledTouchpadScrolling:scroll_scaling_factor/18.0,ElasticOverscroll \
+            --disable-features=ExperimentalFlingAnimation "$@"
+          ;;
       esac
       exec ${config.home.profileDirectory}/bin/vivaldi "$@"
     '';
@@ -87,15 +90,8 @@ in
           # kwallet key. Verified by test-decryption
           # (`apps/pylib/tools/chromium-key-recover.py`): the real key is the
           # kwallet one, so name that backend and the session stops mattering.
-          commandLineArgs = "--password-store=kwallet6"
-            + lib.optionalString (host == "air") " --use-gl=angle --use-angle=vulkan";
+          commandLineArgs = "--password-store=kwallet6";
         }).overrideAttrs (old: {
-          # Name Nix's Honeykrisp ICD explicitly so ANGLE never falls back to
-          # software rendering on book.
-          postFixup = (old.postFixup or "") + lib.optionalString (host == "air") ''
-            wrapProgram "$out/bin/vivaldi" \
-              --set VK_DRIVER_FILES "${pkgs.mesa}/share/vulkan/icd.d/asahi_icd.aarch64.json"
-          '';
           postInstall = (old.postInstall or "") + ''
             ui="$out/opt/vivaldi/resources/vivaldi"
             cp ${../../../apps/pylib/vivaldi-sidebar.js} "$ui/desktop-sidebar.js"
