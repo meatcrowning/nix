@@ -13,10 +13,9 @@ in
     executable = true;
     text = ''
       #!${pkgs.runtimeShell}
-      # Plasma on book uses its default trackpad factor. Preserve the browser
-      # drag distance from the old 0.1 factor with Chromium's legacy 12x gain.
+      # Tune Vivaldi's Wayland trackpad scroll distance separately from Plasma.
       case ":''${XDG_CURRENT_DESKTOP:-}:" in
-        *:KDE:*) set -- --enable-features=WaylandUnscaledTouchpadScrolling:scroll_scaling_factor/1.2 "$@" ;;
+        *:KDE:*) set -- --enable-features=WaylandUnscaledTouchpadScrolling:scroll_scaling_factor/2.0 "$@" ;;
       esac
       exec ${config.home.profileDirectory}/bin/vivaldi "$@"
     '';
