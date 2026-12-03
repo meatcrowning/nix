@@ -13,9 +13,9 @@ in
     executable = true;
     text = ''
       #!${pkgs.runtimeShell}
-      # Tune Vivaldi's Wayland trackpad scroll distance separately from Plasma.
+      # Tune Vivaldi's Wayland trackpad drag and enable Chromium's edge bounce.
       case ":''${XDG_CURRENT_DESKTOP:-}:" in
-        *:KDE:*) set -- --enable-features=WaylandUnscaledTouchpadScrolling:scroll_scaling_factor/20.0 "$@" ;;
+        *:KDE:*) set -- --enable-features=WaylandUnscaledTouchpadScrolling:scroll_scaling_factor/18.0,ElasticOverscroll "$@" ;;
       esac
       exec ${config.home.profileDirectory}/bin/vivaldi "$@"
     '';
