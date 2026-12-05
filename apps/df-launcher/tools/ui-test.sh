@@ -42,6 +42,17 @@ world.write_bytes(struct.pack('<III',3602,1,len(blob))+blob)
 seconds=int(time.time())-7200
 os.utime(world,(seconds,seconds))
 (folder/'.ulnl-origin').write_text(json.dumps({'host':'book','world_mtime_ms':seconds*1000,'world_size':world.stat().st_size}))
+for folder_name, native, title, identity, ticks in [
+    ('region2', b'New native world', b'New World', b'newident', -1),
+    ('region3', b'Test native world', b'Test World', b'identity', 268800),
+]:
+    entry=folder.parent/folder_name
+    entry.mkdir()
+    meta=bytes(218)+text(native)+identity+text(title)+text(b'Timeline')+struct.pack('<ii',250,ticks)
+    meta=zlib.compress(meta)
+    data=entry/'world.dat'
+    data.write_bytes(struct.pack('<III',3602,1,len(meta))+meta)
+    os.utime(data,(seconds-60,seconds-60))
 defaults=root/'game/data/init'
 defaults.mkdir(parents=True)
 (defaults/'init_default.txt').write_text('[FPS_CAP:100]\n[SOUND:YES]\n[MASTER_VOLUME:128]\n[MUSIC_VOLUME:64]\n[AMBIENCE_VOLUME:32]\n[SFX_VOLUME:255]\n[UI_VOLUME:0]\n')

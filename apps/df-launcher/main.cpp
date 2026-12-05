@@ -124,12 +124,21 @@ public:
     }
 };
 
+enum WorldRole {
+    WorldKeyRole = Qt::UserRole + 1,
+    WorldFoldersRole,
+    WorldDateRole,
+    WorldTitleRole,
+    WorldUnplayedRole,
+};
+
 struct SaveDetails {
     QString fortress;
     QString world;
     QByteArray key;
     int year = 0;
     int month = -1;
+    bool unplayed = false;
 };
 
 QString decodeName(QByteArray name)
@@ -155,10 +164,12 @@ SaveDetails readSave(const QString &path)
     const auto header = file.read(12);
     if (header.size() != 12)
         return {};
-    // These versions share a save-summary layout. Unknown versions remain loadable.
+    // Recognize the layouts verified against local DF files. Unknown versions still appear.
     const auto version = qFromLittleEndian<quint32>(header.constData());
-    if ((version != 3600 && version != 3602)
-        || qFromLittleEndian<quint32>(header.constData() + 4) != 1)
+    const bool worldOnly = path.endsWith("/world.dat");
+    const bool knownVersion = version == 3547 || version == 3600 || version == 3602
+        || (worldOnly ? version == 2078 : version == 3544);
+    if (!knownVersion || qFromLittleEndian<quint32>(header.constData() + 4) != 1)
         return {};
     auto compressed = file.read(qMin<quint32>(qFromLittleEndian<quint32>(header.constData() + 8), 16384));
     QByteArray summary(1024, '\0');
@@ -175,7 +186,7 @@ SaveDetails readSave(const QString &path)
         return {};
     summary.resize(stream.total_out);
 
-    qsizetype offset = 166;
+    qsizetype offset = worldOnly ? 218 : 166;
     const auto readName = [&]() -> QByteArray {
         if (offset + 2 > summary.size())
             return {};
@@ -191,25 +202,36 @@ SaveDetails readSave(const QString &path)
             return {};
         return name;
     };
-    const auto fortress = readName();
+    const auto fortress = worldOnly ? QByteArray() : readName();
     const auto nativeWorld = readName();
-    if (nativeWorld.isEmpty() || offset + 12 > summary.size())
+    if (nativeWorld.isEmpty() || offset + (worldOnly ? 8 : 12) > summary.size())
         return {};
-    const auto year = qFromLittleEndian<qint32>(summary.constData() + offset);
-    const auto identity = summary.mid(offset + 4, 8);
-    offset += 12;
+    int year = 0;
+    if (!worldOnly) {
+        year = qFromLittleEndian<qint32>(summary.constData() + offset);
+        offset += 4;
+    }
+    const auto identity = summary.mid(offset, 8);
+    offset += 8;
     const auto world = readName();
     if (world.isEmpty() || year < 0)
         return {};
-    readName(); // Timeline/manual save name precedes the saved calendar.
+    readName(); // Timeline name precedes the calendar in both layouts.
     int month = -1;
+    bool unplayed = false;
     if (offset + 8 <= summary.size()) {
         const auto calendarYear = qFromLittleEndian<qint32>(summary.constData() + offset);
         const auto ticks = qFromLittleEndian<qint32>(summary.constData() + offset + 4);
+        if (worldOnly) {
+            year = calendarYear;
+            unplayed = ticks == -1;
+        }
         if (calendarYear == year && ticks >= 0 && ticks < 403200)
             month = ticks / 33600;
     }
-    return {decodeName(fortress), decodeName(world), nativeWorld + '\0' + identity, year, month};
+    if (worldOnly && (offset + 8 > summary.size() || year < 0))
+        return {};
+    return {decodeName(fortress), decodeName(world), nativeWorld + '\0' + identity, year, month, unplayed};
 }
 
 QString saveDate(const SaveDetails &details)
@@ -275,7 +297,7 @@ int main(int argc, char **argv)
     auto *saveLayout = new QVBoxLayout(savePane);
     saveLayout->setContentsMargins(0, 0, 0, 0);
     auto *saves = new QTreeWidget;
-    saves->setHeaderLabels({"Save", "Fortress", "Date", "Last saved", "File size", " "});
+    saves->setHeaderLabels({"World / Save", "Fortress", "Date", "Last saved", "File size", " "});
     saves->setAlternatingRowColors(true);
     saves->setUniformRowHeights(true);
     saves->header()->setStretchLastSection(false);
@@ -288,7 +310,7 @@ int main(int argc, char **argv)
     QObject::connect(saves->header(), &QHeaderView::sectionResized, &window, [&] {
         settings.setValue("saveColumns", saves->header()->saveState());
     });
-    saves->setAccessibleName("Saved games");
+    saves->setAccessibleName("Existing worlds and their saves");
     auto *saveSplit = new QSplitter(Qt::Horizontal);
     saveSplit->addWidget(saves);
     auto *saveMods = new QListWidget;
@@ -355,7 +377,7 @@ int main(int argc, char **argv)
     split->setCollapsible(1, false);
     split->setStretchFactor(0, 1);
     split->setStretchFactor(1, 1);
-    const int savesTab = tabs->addTab(savePane, "&Saves");
+    const int savesTab = tabs->addTab(savePane, "&Existing Worlds");
     const int worldTab = tabs->addTab(split, "&World Gen");
     auto *gameOptions = new GameOptions(check);
     auto *optionsSplit = new QSplitter(Qt::Horizontal);
@@ -633,7 +655,12 @@ int main(int argc, char **argv)
         restore->setEnabled(!busy);
         launch->setEnabled(!busy);
         generate->setEnabled(!busy);
-        load->setEnabled(!busy && !saveName(saves->currentItem()).isEmpty());
+        const auto *selected = saves->currentItem();
+        const bool hasSave = !saveName(selected).isEmpty();
+        const bool hasWorldFolder = selected && !selected->data(0, WorldFoldersRole).toStringList().isEmpty();
+        load->setText(hasWorldFolder ? "Launch Dwarf Fortress" : "Launch Save");
+        load->setToolTip(hasWorldFolder ? "Opens the game menu. Choose Start Playing to select a world." : QString());
+        load->setEnabled(!busy && (hasSave || hasWorldFolder));
         open->setEnabled(!runPath.isEmpty());
         kill->setEnabled(running && !killRequested);
     };
@@ -664,6 +691,7 @@ int main(int argc, char **argv)
     };
     QString pendingSave;
     bool pendingWorld = false;
+    bool pendingProfile = true;
     bool pendingLaunch = false;
     bool launchAfterSync = false;
     const auto beginSync = [&] {
@@ -674,12 +702,13 @@ int main(int argc, char **argv)
         updateButtons();
         sync->start("df-launcher-saves", {"sync"});
     };
-    const auto startGame = [&](const QString &save, bool generateWorld = false) {
+    const auto startGame = [&](const QString &save, bool generateWorld = false, bool applyProfile = true) {
         if (running || managing || pendingLaunch)
             return;
         if (!launchAfterSync) {
             pendingSave = save;
             pendingWorld = generateWorld;
+            pendingProfile = applyProfile;
             pendingLaunch = true;
             beginSync();
             return;
@@ -715,7 +744,7 @@ int main(int argc, char **argv)
             log->appendPlainText("Could not create the run directory: " + run.errorString());
             return;
         }
-        if (save.isEmpty()) {
+        if (save.isEmpty() && applyProfile) {
             QSaveFile profile(run.filePath("mods.json"));
             QJsonObject options{{"mods", QJsonArray::fromStringList(selectedMods())}};
             if (generateWorld)
@@ -769,7 +798,13 @@ int main(int argc, char **argv)
         updateButtons();
     });
     QObject::connect(saves, &QTreeWidget::currentItemChanged, &window, updateButtons);
-    QObject::connect(load, &QPushButton::clicked, &window, [&] { loadItem(saves->currentItem()); });
+    QObject::connect(load, &QPushButton::clicked, &window, [&] {
+        const auto *item = saves->currentItem();
+        if (item && !item->data(0, WorldFoldersRole).toStringList().isEmpty())
+            startGame({}, false, false);
+        else
+            loadItem(saves->currentItem());
+    });
     QObject::connect(saves, &QTreeWidget::itemActivated, &window, loadItem);
     QObject::connect(open, &QPushButton::clicked, &window, [&] {
         if (!QDesktopServices::openUrl(QUrl::fromLocalFile(runPath)))
@@ -780,13 +815,15 @@ int main(int argc, char **argv)
     QStringList previousSaves;
     const auto refreshSaves = [&] {
         QFileInfoList worlds;
-        const auto folders = saveDirectory().entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+        const auto folders = saveDirectory().entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
         for (const auto &folder : folders) {
             if (folder.fileName() == "current")
                 continue;
-            const QFileInfo world(folder.filePath() + "/world.sav");
-            if (world.isFile())
-                worlds.append(world);
+            for (const auto *name : {"world.sav", "world.dat"}) {
+                const QFileInfo world(folder.filePath() + "/" + name);
+                if (world.isFile() && !world.isSymLink())
+                    worlds.append(world);
+            }
         }
         std::stable_sort(worlds.begin(), worlds.end(), [](const QFileInfo &a, const QFileInfo &b) {
             return a.lastModified() > b.lastModified();
@@ -796,7 +833,7 @@ int main(int argc, char **argv)
             snapshot.append(world.filePath() + '\n' + QString::number(world.size()) + '\n'
                             + QString::number(world.lastModified().toMSecsSinceEpoch()) + '\n'
                             + QString::number(QFileInfo(world.dir().filePath(".ulnl-origin")).lastModified().toMSecsSinceEpoch()));
-        saves->setToolTip(worlds.isEmpty() ? "No saved games found" : saveDirectory().path());
+        saves->setToolTip(worlds.isEmpty() ? "No existing worlds found" : saveDirectory().path());
         if (snapshot == previousSaves) {
             for (int group = 0; group < saves->topLevelItemCount(); ++group) {
                 auto *world = saves->topLevelItem(group);
@@ -812,31 +849,45 @@ int main(int argc, char **argv)
         previousSaves = snapshot;
         const auto selected = saveName(saves->currentItem());
         const bool selectedGroup = saves->currentItem() && !saves->currentItem()->parent();
-        const auto selectedWorld = selectedGroup ? saves->currentItem()->data(0, Qt::UserRole + 1).toByteArray() : QByteArray();
+        const auto selectedWorld = selectedGroup ? saves->currentItem()->data(0, WorldKeyRole).toByteArray() : QByteArray();
         QHash<QByteArray, bool> expanded;
         for (int index = 0; index < saves->topLevelItemCount(); ++index) {
             auto *group = saves->topLevelItem(index);
-            expanded.insert(group->data(0, Qt::UserRole + 1).toByteArray(), group->isExpanded());
+            expanded.insert(group->data(0, WorldKeyRole).toByteArray(), group->isExpanded());
         }
         saves->clear();
         QHash<QByteArray, QTreeWidgetItem *> groups;
-        QTreeWidgetItem *first = nullptr;
         QTreeWidgetItem *selection = nullptr;
         for (const auto &world : worlds) {
             const auto details = readSave(world.filePath());
-            auto *group = groups.value(details.key);
+            const bool worldOnly = world.fileName() == "world.dat";
+            const auto name = world.dir().dirName();
+            const auto key = worldOnly && details.key.isEmpty() ? QByteArray("\0", 1) + name.toUtf8() : details.key;
+            auto *group = groups.value(key);
             if (!group) {
-                group = new QTreeWidgetItem(saves, {details.world.isEmpty() ? "Unidentified worlds" : details.world});
+                const auto title = details.world.isEmpty() ? (worldOnly ? name : "Unidentified worlds") : details.world;
+                group = new QTreeWidgetItem(saves, {title});
+                group->setData(0, WorldTitleRole, title);
                 group->setFirstColumnSpanned(true);
-                group->setData(0, Qt::UserRole + 1, details.key);
+                group->setData(0, WorldKeyRole, key);
                 auto font = group->font(0);
                 font.setBold(true);
                 group->setFont(0, font);
-                groups.insert(details.key, group);
-                if (selectedGroup && details.key == selectedWorld)
+                groups.insert(key, group);
+                if (selectedGroup && key == selectedWorld)
                     selection = group;
             }
-            const auto name = world.dir().dirName();
+            if (worldOnly) {
+                auto paths = group->data(0, WorldFoldersRole).toStringList();
+                paths.append(name);
+                group->setData(0, WorldFoldersRole, paths);
+                group->setToolTip(0, paths.join('\n'));
+                if (paths.size() == 1 && !details.world.isEmpty())
+                    group->setData(0, WorldDateRole, saveDate(details));
+                group->setData(0, WorldUnplayedRole,
+                    details.unplayed && (paths.size() == 1 || group->data(0, WorldUnplayedRole).toBool()));
+                continue;
+            }
             auto computer = QSysInfo::machineHostName().section('.', 0, 0);
             QFile originFile(world.dir().filePath(".ulnl-origin"));
             if (originFile.open(QIODevice::ReadOnly)) {
@@ -859,8 +910,6 @@ int main(int argc, char **argv)
             item->setData(3, Qt::UserRole, world.lastModified());
             item->setToolTip(3, QLocale().toString(world.lastModified(), QLocale::LongFormat));
             item->setToolTip(0, world.dir().absolutePath());
-            if (!first)
-                first = item;
             if (name == selected)
                 selection = item;
             if (check)
@@ -868,19 +917,25 @@ int main(int argc, char **argv)
                             qPrintable(item->text(1)), qPrintable(item->text(2)), qPrintable(item->text(3)),
                             qPrintable(item->toolTip(3)), qPrintable(item->text(5)));
         }
-        for (auto it = groups.cbegin(); it != groups.cend(); ++it)
-            it.value()->setExpanded(expanded.value(it.key(),
-                settings.value("worldExpansion/" + QString::fromLatin1(it.key().toHex()), true).toBool()));
-        if (selection || first) {
-            auto *target = selection ? selection : first;
-            if (target->parent() && !target->parent()->isExpanded())
-                target = target->parent();
-            saves->setCurrentItem(target);
+        for (auto it = groups.cbegin(); it != groups.cend(); ++it) {
+            auto *group = it.value();
+            const int count = group->childCount();
+            const bool unplayed = group->data(0, WorldUnplayedRole).toBool();
+            const auto status = count == 0 ? (unplayed ? "Unplayed" : "No saves")
+                : count == 1 ? "1 save" : QString::number(count) + " saves";
+            group->setText(0, group->data(0, WorldTitleRole).toString() + " · " + status);
+            group->setExpanded(expanded.value(it.key(),
+                settings.value("worldExpansion/" + QString::fromLatin1(it.key().toHex()), false).toBool()));
         }
+        if (!selection)
+            selection = saves->topLevelItem(0);
+        if (selection && selection->parent() && !selection->parent()->isExpanded())
+            selection = selection->parent();
+        saves->setCurrentItem(selection);
     };
     const auto rememberExpansion = [&](QTreeWidgetItem *item) {
         if (!item->parent())
-            settings.setValue("worldExpansion/" + QString::fromLatin1(item->data(0, Qt::UserRole + 1).toByteArray().toHex()),
+            settings.setValue("worldExpansion/" + QString::fromLatin1(item->data(0, WorldKeyRole).toByteArray().toHex()),
                               item->isExpanded());
     };
     QObject::connect(saves, &QTreeWidget::itemExpanded, &window, rememberExpansion);
@@ -902,7 +957,7 @@ int main(int argc, char **argv)
         if (pendingLaunch) {
             pendingLaunch = false;
             launchAfterSync = true;
-            startGame(pendingSave, pendingWorld);
+            startGame(pendingSave, pendingWorld, pendingProfile);
             launchAfterSync = false;
         }
     };
@@ -940,7 +995,7 @@ int main(int argc, char **argv)
     });
 
     auto *columns = window.menuBar()->addMenu("&Columns");
-    const QStringList columnNames{"Save", "Fortress", "Date", "Last saved", "File size", "Computer"};
+    const QStringList columnNames{"World / Save", "Fortress", "Date", "Last saved", "File size", "Computer"};
     for (int index = 0; index < columnNames.size(); ++index) {
         auto *action = columns->addAction(columnNames[index]);
         action->setCheckable(true);
@@ -981,43 +1036,54 @@ int main(int argc, char **argv)
         const auto name = saveName(item);
         auto *menu = new QMenu(&window);
         menu->setAttribute(Qt::WA_DeleteOnClose);
-        const bool editable = !name.isEmpty() && !running && !syncing && !managing;
-        auto *play = menu->addAction("Launch save");
-        play->setEnabled(editable);
-        QObject::connect(play, &QAction::triggered, &window, [&, name] { startGame(name); });
-        auto *folder = menu->addAction("Open save folder");
-        folder->setEnabled(!name.isEmpty());
-        QObject::connect(folder, &QAction::triggered, &window, [&, name] {
-            QDesktopServices::openUrl(QUrl::fromLocalFile(saveDirectory().filePath(name)));
-        });
-        auto *backup = menu->addAction("Back up save");
-        backup->setEnabled(editable);
-        QObject::connect(backup, &QAction::triggered, &window, [&, name] { manageSave({"backup", name}); });
-        auto *rename = menu->addAction("Rename save folder…");
-        rename->setEnabled(editable);
-        QObject::connect(rename, &QAction::triggered, &window, [&, name] {
-            bool accepted;
-            const auto value = QInputDialog::getText(&window, "Rename save folder", "Folder name", QLineEdit::Normal, name, &accepted);
-            if (accepted && value != name)
-                manageSave({"rename", name, value});
-        });
-        auto *remove = menu->addAction("Delete save…");
-        remove->setEnabled(editable);
-        QObject::connect(remove, &QAction::triggered, &window, [&, name] {
-            auto *dialog = new QMessageBox(QMessageBox::Warning, "Delete save",
-                "Move " + name + " to local trash? Sync will not restore this version automatically. You can restore it from the Saves menu.",
-                QMessageBox::Yes | QMessageBox::Cancel, &window);
-            dialog->setTextFormat(Qt::PlainText);
-            dialog->setOption(QMessageBox::Option::DontUseNativeDialog);
-            dialog->setDefaultButton(QMessageBox::Cancel);
-            dialog->setAttribute(Qt::WA_DeleteOnClose);
-            QObject::connect(dialog, &QMessageBox::finished, &window, [&, name](int result) {
-                if (result == QMessageBox::Yes)
-                    manageSave({"delete", name});
+        if (!name.isEmpty()) {
+            const bool editable = !running && !syncing && !managing;
+            auto *play = menu->addAction("Launch save");
+            play->setEnabled(editable);
+            QObject::connect(play, &QAction::triggered, &window, [&, name] { startGame(name); });
+            auto *folder = menu->addAction("Open save folder");
+            QObject::connect(folder, &QAction::triggered, &window, [&, name] {
+                QDesktopServices::openUrl(QUrl::fromLocalFile(saveDirectory().filePath(name)));
             });
-            dialog->open();
-        });
-        menu->addSeparator();
+            auto *backup = menu->addAction("Back up save");
+            backup->setEnabled(editable);
+            QObject::connect(backup, &QAction::triggered, &window, [&, name] { manageSave({"backup", name}); });
+            auto *rename = menu->addAction("Rename save folder…");
+            rename->setEnabled(editable);
+            QObject::connect(rename, &QAction::triggered, &window, [&, name] {
+                bool accepted;
+                const auto value = QInputDialog::getText(&window, "Rename save folder", "Folder name", QLineEdit::Normal, name, &accepted);
+                if (accepted && value != name)
+                    manageSave({"rename", name, value});
+            });
+            auto *remove = menu->addAction("Delete save…");
+            remove->setEnabled(editable);
+            QObject::connect(remove, &QAction::triggered, &window, [&, name] {
+                auto *dialog = new QMessageBox(QMessageBox::Warning, "Delete save",
+                    "Move " + name + " to local trash? Sync will not restore this version automatically. You can restore it from the Saves menu.",
+                    QMessageBox::Yes | QMessageBox::Cancel, &window);
+                dialog->setTextFormat(Qt::PlainText);
+                dialog->setOption(QMessageBox::Option::DontUseNativeDialog);
+                dialog->setDefaultButton(QMessageBox::Cancel);
+                dialog->setAttribute(Qt::WA_DeleteOnClose);
+                QObject::connect(dialog, &QMessageBox::finished, &window, [&, name](int result) {
+                    if (result == QMessageBox::Yes)
+                        manageSave({"delete", name});
+                });
+                dialog->open();
+            });
+            menu->addSeparator();
+        } else if (item) {
+            const auto folders = item->data(0, WorldFoldersRole).toStringList();
+            for (const auto &name : folders) {
+                auto *folder = menu->addAction(folders.size() == 1 ? "Open world folder" : "Open world folder — " + name);
+                QObject::connect(folder, &QAction::triggered, &window, [&, name] {
+                    QDesktopServices::openUrl(QUrl::fromLocalFile(saveDirectory().filePath(name)));
+                });
+            }
+            if (!folders.isEmpty())
+                menu->addSeparator();
+        }
         menu->addAction(syncNow);
         menu->addAction(collapse);
         menu->addAction(expand);
@@ -1040,10 +1106,19 @@ int main(int argc, char **argv)
                 inspector->kill();
             saveMods->clear();
             QStringList info;
-            info << selected->text(0) << "";
-            if (selected->data(0, Qt::UserRole + 1).toByteArray().isEmpty())
+            info << selected->data(0, WorldTitleRole).toString() << "";
+            if (selected->data(0, WorldKeyRole).toByteArray().isEmpty())
                 info << "These saves could not be identified as a single world.";
             info << "Available saves: " + QString::number(selected->childCount());
+            const auto folders = selected->data(0, WorldFoldersRole).toStringList();
+            if (!folders.isEmpty()) {
+                info << "World folders: " + folders.join(", ");
+                const auto date = selected->data(0, WorldDateRole).toString();
+                if (!date.isEmpty())
+                    info << "World date: " + date;
+                if (selected->childCount() == 0)
+                    info << "" << "Choose Start Playing in Dwarf Fortress to begin a game in this world.";
+            }
             QMap<QString, QStringList> forts;
             QDateTime latest;
             for (int index = 0; index < selected->childCount(); ++index) {
@@ -1058,9 +1133,10 @@ int main(int argc, char **argv)
             }
             if (latest.isValid())
                 info << "Last saved: " + relativeTime(latest) + " (" + QLocale().toString(latest, QLocale::LongFormat) + ")";
-            info << "" << "Fortresses recorded in these saves:";
+            if (!forts.isEmpty())
+                info << "" << "Fortresses recorded in these saves:";
             for (auto it = forts.cbegin(); it != forts.cend(); ++it) {
-                info << "" << (it.key().isEmpty() ? "World-only / unidentified saves" : it.key());
+                info << "" << (it.key().isEmpty() ? "Saves without a fortress name" : it.key());
                 for (const auto &save : it.value())
                     info << "  " + save;
             }

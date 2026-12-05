@@ -50,8 +50,12 @@ The right save pane reads actual enabled module vectors, including vanilla,
 through `manage.py`. Only supported compressed save versions and validated
 parallel vectors are accepted; missing/unknown metadata is reported honestly.
 Inspection runs in a separate process and cancels stale selection requests.
-World rows are selectable and show a summary of the world and fortress/save
-entries present locally; do not invent information about unindexed forts.
+Existing Worlds opens on a world summary, with saves nested beneath each world.
+Generated and retired `world.dat` entries are indexed locally and matched to
+`world.sav` entries by the native name and both world IDs when readable.
+Only a world without saves and with an unset `world.dat` calendar tick is
+labelled Unplayed. The world launch button opens the game's own Start Playing
+flow. World summaries describe locally indexed data only.
 One shared Workshop button sits in the bottom launch row, immediately left of
 the Steam overlay checkbox, and follows the active tab's mod selection. Resolve
 numeric STEAM_FILE_ID metadata (or the Workshop directory ID), prefer the

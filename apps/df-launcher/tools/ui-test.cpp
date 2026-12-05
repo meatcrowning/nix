@@ -58,8 +58,8 @@ int main(int argc, char **argv)
                 static bool checkedExpansion = false;
                 if (tree && tree->topLevelItemCount() && !checkedExpansion) {
                     auto *group = tree->topLevelItem(0);
-                    if (qEnvironmentVariable("DF_UI_TEST_PASS") == "2")
-                        Q_ASSERT(!group->isExpanded());
+                    Q_ASSERT(!group->isExpanded());
+                    Q_ASSERT(tree->currentItem() == group);
                     checkedExpansion = true;
                     group->setExpanded(true);
                     tree->setCurrentItem(group->child(0));
@@ -121,6 +121,13 @@ int main(int argc, char **argv)
                 Q_ASSERT(footerOrder);
                 auto *tabs = window->findChild<QTabWidget *>();
                 Q_ASSERT(tabs);
+                Q_ASSERT(tabs->tabText(0) == "&Existing Worlds");
+                Q_ASSERT(tree->topLevelItemCount() == 2);
+                auto *generated = tree->topLevelItem(1);
+                Q_ASSERT(generated->text(0).contains("New World"));
+                Q_ASSERT(generated->text(0).contains("Unplayed"));
+                Q_ASSERT(generated->childCount() == 0);
+                Q_ASSERT(saveName(generated).isEmpty());
                 int workshopLinks = 0;
                 for (auto *list : window->findChildren<QListWidget *>()) {
                     const auto name = list->accessibleName();
@@ -206,9 +213,18 @@ int main(int argc, char **argv)
                     if (edit->accessibleName() == "Selected world information") {
                         worldDetails = edit->toPlainText().contains("Test World")
                             && edit->toPlainText().contains("Test Fortress")
-                            && edit->toPlainText().contains("Available saves: 1");
+                            && edit->toPlainText().contains("Available saves: 1")
+                            && edit->toPlainText().contains("World folders: region3");
                     }
                 Q_ASSERT(worldDetails);
+                tree->setCurrentItem(generated);
+                bool generatedDetails = false;
+                for (auto *edit : window->findChildren<QPlainTextEdit *>())
+                    if (edit->accessibleName() == "Selected world information")
+                        generatedDetails = edit->toPlainText().contains("World folders: region2")
+                            && edit->toPlainText().contains("Available saves: 0")
+                            && edit->toPlainText().contains("Start Playing");
+                Q_ASSERT(generatedDetails);
                 world->setExpanded(false);
                 poll->stop();
                 delete attempts;
