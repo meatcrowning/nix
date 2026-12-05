@@ -90,11 +90,14 @@ in
           # kwallet key. Verified by test-decryption
           # (`apps/pylib/tools/chromium-key-recover.py`): the real key is the
           # kwallet one, so name that backend and the session stops mattering.
-          # Plasma refreshes dispatch a file-monitor callback that crashes
-          # Vivaldi inside Chromium's Qt 6 shim. Select the GTK toolkit for
-          # browser integration while keeping the existing KWallet backend.
-          commandLineArgs = "--password-store=kwallet6 --ui-toolkit=gtk";
+          commandLineArgs = "--password-store=kwallet6";
         }).overrideAttrs (old: {
+          postFixup = (old.postFixup or "") + ''
+            # Chromium unloads the optional GTK colorreload module while its
+            # file monitor survives. Rewriting colors.css then crashes the
+            # browser when GLib dispatches the stale callback.
+            wrapProgram "$out/bin/vivaldi" --unset GTK_PATH --unset GTK_MODULES
+          '';
           postInstall = (old.postInstall or "") + ''
             ui="$out/opt/vivaldi/resources/vivaldi"
             cp ${../../../apps/pylib/vivaldi-sidebar.js} "$ui/desktop-sidebar.js"
