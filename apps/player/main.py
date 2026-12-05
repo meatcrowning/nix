@@ -2485,6 +2485,7 @@ class Player(PreviewMixin, QObject):
     #: `_announce` reads this on the very first queue change — so a scrobbler
     #: that was never set has to be None rather than absent.
     _scrobbler = None
+    _playing_at_shutdown = None
 
     _sigPos = Signal(float)
     _sigDur = Signal(float)
@@ -2821,6 +2822,8 @@ class Player(PreviewMixin, QObject):
         # starts decoding each file.
         self._apply_rg(self._rg_effective(start_idx))
         self.replayGainChanged.emit()
+        if paused:
+            self._mpv.pause = True
         if position > 0:
             self._mpv.loadfile(self._queue[start_idx]["path"], "replace", start=str(position))
         else:
@@ -3367,6 +3370,9 @@ class Player(PreviewMixin, QObject):
 
     @perftrace.timed("stop_audio")
     def stop_audio(self):
+        if self._playing_at_shutdown is None:
+            self._playing_at_shutdown = (self._preview_snapshot["_playing"]
+                                         if self.previewing else self._playing)
         self._restore_preview(False)
         # Run before metadata/scanner shutdown, which can wait on storage.
         # Preserve the queue and position for save_state, but silence mpv now.
@@ -3376,12 +3382,15 @@ class Player(PreviewMixin, QObject):
 
     @perftrace.timed("save_state")
     def save_state(self):
+        playing = self._playing_at_shutdown
+        if playing is None:
+            playing = self._preview_snapshot["_playing"] if self.previewing else self._playing
         if self.previewing:
             self._restore_preview(False)
         self._prefs.set("queue", {
             "ids": [t["id"] for t in self._queue],
             "index": self._index, "position": self._position,
-            "shuffle": self._shuffle, "loop": self._loop,
+            "shuffle": self._shuffle, "loop": self._loop, "playing": playing,
         })
 
     def restore_state(self, resume=True):
@@ -3389,22 +3398,23 @@ class Player(PreviewMixin, QObject):
         shuffle/loop modes but does not touch mpv or the playhead — for a launch
         that is about to replace the queue with a file from the command line."""
         st = self._prefs.get("queue") or {}
-        ids = st.get("ids") or []
+        ids = [int(i) for i in (st.get("ids") or [])]
         if not ids:
             return
-        self._queue = self._library.tracks_by_ids([int(i) for i in ids])
+        self._queue = self._library.tracks_by_ids(ids)
         self._shuffle = bool(st.get("shuffle", False))
         self._loop = int(st.get("loop", 0))
         self.queueChanged.emit()
         self.shuffleChanged.emit()
         self.loopChanged.emit()
         idx = int(st.get("index", -1))
-        if resume and 0 <= idx < len(self._queue):
-            # Restore paused at the saved spot — don't blast audio on login.
-            self._sync_mpv(idx, paused=True, defer_rest=True)
-            pos = float(st.get("position", 0.0))
-            if pos > 1.0:
-                QTimer.singleShot(300, lambda: self.seek(pos))
+        if resume and 0 <= idx < len(ids):
+            available = {track["id"] for track in self._queue}
+            if ids[idx] in available:
+                idx = sum(track_id in available for track_id in ids[:idx])
+                self._mpv["loop-file"] = "inf" if self._loop == self.LOOP_TRACK else "no"
+                self._sync_mpv(idx, paused=st.get("playing") is not True,
+                               defer_rest=True, position=float(st.get("position", 0.0)))
 
 
 # ---------------------------------------------------------------------------
@@ -5767,9 +5777,7 @@ def main():
     bridge.refreshAlbums()
     startup_mark("albums-refreshed")
     # With files on the command line, restore the SESSION (shuffle, loop, the
-    # saved queue) but not the playhead: `restore_state` re-syncs mpv and posts
-    # a delayed seek to the saved position, which would land 300 ms later on the
-    # queue playPaths has replaced by then and seek the wrong track.
+    # saved queue) but skip loading the playhead that playPaths replaces.
     player.restore_state(resume=not open_paths)
     startup_mark("state-restored")
     if open_paths:

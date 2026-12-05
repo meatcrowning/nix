@@ -44,6 +44,8 @@ class FakeMpv:
         self.pl = []
         self.playlist_pos = 0
         self.pause = False
+        self.paused_at_load = None
+        self.start = None
 
     @property
     def playlist_count(self):
@@ -53,6 +55,7 @@ class FakeMpv:
         if verb == "loadfile":
             path, how = a[0], (a[1] if len(a) > 1 else "append")
             if how == "replace":
+                self.paused_at_load = self.pause
                 self.pl = [path]
                 self.playlist_pos = 0
             else:
@@ -61,6 +64,10 @@ class FakeMpv:
             del self.pl[a[0]]
         elif verb == "stop":
             self.pl = []
+
+    def loadfile(self, path, mode, *, start):
+        self.start = float(start)
+        self.command("loadfile", path, mode)
 
     def __setitem__(self, k, v):
         pass
@@ -326,12 +333,37 @@ P._REMOTE_LIBRARY = remote_before
 p = mk(list(range(30)), 0)
 p._sync_mpv(0)
 p._position = 42.0
+state = {}
+p._prefs = type("Prefs", (), {"get": staticmethod(state.get),
+                              "set": staticmethod(state.__setitem__)})()
 p.stop_audio()
+p._playing = False  # mpv can deliver the shutdown pause before preferences are saved.
+p.save_state()
 for _ in range(5):
     app.processEvents()
 check("shutdown silences mpv before cleanup", p._mpv.pause, True)
 check("shutdown cancels queue filling", p._mpv.pl, ["/t/0.flac"])
 check("shutdown preserves resume position", p._position, 42.0)
+check("shutdown saves playback before silencing mpv", state["queue"]["playing"], True)
+
+for saved_playing in (True, False, None):
+    restored = mk([], -1)
+    restored._prefs = p._prefs
+    if saved_playing is None:
+        state["queue"].pop("playing")
+    else:
+        state["queue"]["playing"] = saved_playing
+    restored.restore_state()
+    check(f"restored pause with playing={saved_playing}", restored._mpv.pause,
+          saved_playing is not True)
+    check("pause set before loading a silent restore", restored._mpv.paused_at_load,
+          saved_playing is not True)
+    check("saved position is applied by loadfile", restored._mpv.start, 42.0)
+
+restored = mk([], -1)
+restored._prefs = p._prefs
+restored.restore_state(resume=False)
+check("opening explicit files skips loading the saved track", restored._mpv.pl, [])
 
 print("\nFAILURES: %d" % len(fails))
 sys.exit(1 if fails else 0)
