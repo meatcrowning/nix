@@ -496,7 +496,13 @@ PlasmoidItem {
                     Layout.preferredWidth: 22
                     Layout.fillHeight: true
                     onClicked: if (root.folded) tasksModel.requestClose(root.activeIndex())
-                    PlasmaComponents3.ToolTip.text: Accessible.name
+                    // Let Plasma place the tooltip outside the panel window.
+                    PlasmaCore.ToolTipArea {
+                        anchors.fill: parent
+                        location: Plasmoid.location
+                        mainText: parent.Accessible.name
+                        active: parent.enabled
+                    }
                 }
                 PlasmaComponents3.ToolButton {
                     id: minimizeButton
@@ -536,7 +542,12 @@ PlasmoidItem {
                     Layout.preferredWidth: 22
                     Layout.fillHeight: true
                     onClicked: if (root.folded) tasksModel.requestToggleMinimized(root.activeIndex())
-                    PlasmaComponents3.ToolTip.text: Accessible.name
+                    PlasmaCore.ToolTipArea {
+                        anchors.fill: parent
+                        location: Plasmoid.location
+                        mainText: minimizeButton.Accessible.name
+                        active: minimizeButton.enabled
+                    }
                 }
             }
 
