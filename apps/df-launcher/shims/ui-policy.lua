@@ -64,17 +64,44 @@ dfhack.onStateChange.ulnl_speech_clock = function(code)
     if code == SC_PAUSED or code == SC_UNPAUSED then speech_time() end
 end
 function scan_once(force)]])
-        source = replace(source, [[state.speech_turn=emitted.turns and emitted.turns[1]
-            state.speech_until=dfhack.getTickCount()+4000]], [[local turn=emitted.turns and emitted.turns[1]
-            if turn then
-                speech_bubbles() -- prune expired entries even while the overlay is hidden
-                table.insert(state.speech_bubbles,{turn=turn,until_time=speech_time()+4000})
-            end]])
-        source = replace(source, [[function speech_bubble()
+        local emit = [[state.speech_turn=emitted.turns and emitted.turns[1]
+            state.speech_until=dfhack.getTickCount()+4000]]
+        local bubble = [[function speech_bubble()
     if not state.speech_turn or not state.enabled or game_paused() then return end
     if dfhack.getTickCount()<state.speech_until then return state.speech_turn end
     state.speech_turn=nil
-end]], [[function speech_bubbles()
+end]]
+        local duration = '4000'
+        if source:find('function mark_speech_visible(turn)', 1, true) then
+            emit = [[local now=dfhack.getTickCount()
+            -- Journal delivery can be faster than the configured display time.
+            -- Keep a bubble that is still on screen until it has had its time.
+            if not state.speech_last_draw or now-state.speech_last_draw>500 or not speech_bubble() then
+                state.speech_turn=emitted.turns and emitted.turns[1]
+                state.speech_started=now
+                state.speech_last_draw=nil
+            end]]
+            bubble = [[function speech_bubble()
+    if not config.speech_bubbles or not state.speech_turn or not state.enabled or game_paused() then return end
+    if state.speech_started and dfhack.getTickCount()-state.speech_started<config.speech_bubble_seconds*1000 then
+        return state.speech_turn
+    end
+    state.speech_turn=nil
+end
+function mark_speech_visible(turn)
+    if state.speech_turn~=turn then return end
+    local now=dfhack.getTickCount()
+    if not state.speech_last_draw then state.speech_started=now end
+    state.speech_last_draw=now
+end]]
+            duration = 'config.speech_bubble_seconds*1000'
+        end
+        source = replace(source, emit, ([[local turn=emitted.turns and emitted.turns[1]
+            if turn then
+                speech_bubbles() -- prune expired entries even while the overlay is hidden
+                table.insert(state.speech_bubbles,{turn=turn,until_time=speech_time()+%s})
+            end]]):format(duration))
+        source = replace(source, bubble, [[function speech_bubbles()
     local turns,active={},{}
     local now=speech_time()
     for _,entry in ipairs(state.speech_bubbles or {}) do
@@ -90,8 +117,8 @@ function speech_bubble()
 end]])
         -- Preserve all existing disable/reset/unload cleanup sites.
         source=source:gsub('state%.speech_turn=nil','state.speech_bubbles=nil')
-        source = replace(source, "auto_start=c.auto_start~=false,generation_mode='procedural'}",
-            "auto_start=c.auto_start~=false,generation_mode='procedural',ui_frame=c.ui_frame,ui_expanded=c.ui_expanded==true}")
+        source = replace(source, 'return {followed=followed,',
+            'return {ui_frame=c.ui_frame,ui_expanded=c.ui_expanded==true,followed=followed,')
         source = replace(source, 'function TalkScreen:init()', [[function TalkScreen:init()
     if not state.ui_frame and type(config.ui_frame)=='table' then
         local frame={}

@@ -36,22 +36,23 @@ assert(cached.math==math)
 helper_env.io=nil; helper_env.dfhack=nil
 local root = assert(arg[1], 'Workshop content directory required')
 local function patched(name, path)
-    local f=assert(io.open(root..'/'..path)); local s=f:read('*a'):gsub('\r\n','\n'); f:close()
+    local f=assert(io.open(path)); local s=f:read('*a'):gsub('\r\n','\n'); f:close()
     s=policy.patch(name,s)
     assert(load(s, '@'..name, 't', {}))
     return s
 end
-local talk=patched('dwarf-talk','3824721212/scripts_modinstalled/dwarf-talk.lua')
-local launcher=patched('dwarf-talk-launcher','3824721212/scripts_modinstalled/dwarf-talk-launcher.lua')
-local herald=patched('herald-button','3682900869/scripts_modinstalled/herald-button.lua')
-local weather=patched('detailed_weather','3838268998/scripts_modactive/detailed_weather.lua')
+local talk_root=(arg[2] or root..'/3824721212')..'/scripts_modinstalled'
+local talk=patched('dwarf-talk',talk_root..'/dwarf-talk.lua')
+local launcher=patched('dwarf-talk-launcher',talk_root..'/dwarf-talk-launcher.lua')
+local herald=patched('herald-button',root..'/3682900869/scripts_modinstalled/herald-button.lua')
+local weather=patched('detailed_weather',root..'/3838268998/scripts_modactive/detailed_weather.lua')
 assert(not weather:find('function TileInfoOverlay:onInput()',1,true))
 local click_fix = 'ulnl-weather-click-fix'
 local mod = {}
 assert(loadfile('apps/df-launcher/weather-click-fix/scripts_modactive/'..click_fix..'.lua','t',mod))()
 helper_env.dfhack={findScript=function(name) assert(name==click_fix); return name..'.lua' end}
 helper_env.reqscript=function(name) assert(name==click_fix); return mod end
-weather=patched('detailed_weather','3838268998/scripts_modactive/detailed_weather.lua')
+weather=patched('detailed_weather',root..'/3838268998/scripts_modactive/detailed_weather.lua')
 local active_mod_weather = weather
 helper_env.dfhack={
     findScript=function(name) if name==click_fix..'-old-save' then return name..'.lua' end end,
@@ -59,7 +60,7 @@ helper_env.dfhack={
     getSavePath=function() return '/game/save/old-save' end,
 }
 helper_env.reqscript=function(name) assert(name==click_fix..'-old-save'); return mod end
-assert(patched('detailed_weather','3838268998/scripts_modactive/detailed_weather.lua')==active_mod_weather)
+assert(patched('detailed_weather',root..'/3838268998/scripts_modactive/detailed_weather.lua')==active_mod_weather)
 helper_env.dfhack=nil
 helper_env.reqscript=nil
 local install=assert(talk:match('(local function workshop_install%(%)\n.-\nend)'))
@@ -78,7 +79,7 @@ assert(button_attrs.version==3 and herald_attrs.version==1)
 local now,paused=0,false
 local first,second={speaker_id=1,text='one'},{speaker_id=2,text='two'}
 local state={enabled=true}
-local env={state=state,math=math,table=table,ipairs=ipairs,SC_PAUSED=7,SC_UNPAUSED=8,
+local env={state=state,config={speech_bubble_seconds=4},math=math,table=table,ipairs=ipairs,SC_PAUSED=7,SC_UNPAUSED=8,
     game_paused=function() return paused end,
     dfhack={getTickCount=function() return now end,onStateChange={}}}
 local clock=assert(talk:match('(local speech_clock, speech_last, speech_paused.-)function scan_once'))
@@ -101,6 +102,12 @@ assert(#turns==1 and turns[1]==third) -- the second conversation has its own exp
 now=121001;assert(#env.speech_bubbles()==0) -- later turns remain journal-only
 env.emit{first,second};state.enabled=false;assert(#env.speech_bubbles()==0)
 state.enabled=true;assert(#env.speech_bubbles()==0)
+if talk:find('until_time=speech_time()+config.speech_bubble_seconds*1000',1,true) then
+    env.config.speech_bubble_seconds=2
+    env.emit{first}
+    now=123000;assert(env.speech_bubble()==first)
+    now=123001;assert(env.speech_bubble()==nil)
+end
 -- Execute the real restore/dismiss paths with a persisted frame across fresh states.
 local function copy(t) local out={};for k,v in pairs(t) do out[k]=v end;return out end
 local config={}

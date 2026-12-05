@@ -126,7 +126,8 @@ URL handler and never fall through to Steam. Never run this harness without
 that wrapper.
 
 `shims/ui-policy.lua` loads Workshop scripts without editing their files. It owns
-DwarfTalk's pause-aware four-second first-turn bubbles and native text frame.
+DwarfTalk's pause-aware first-turn bubbles and native text frame. Use the
+Workshop duration setting when available and four seconds on earlier versions.
 Each conversation has an independent expiry and renderer; the batch claims the
 graphics top layer once and releases expired or disabled renderers' atlases.
 `detailed_weather.tile_info` owns the combined tile-details box. Its plain-map
