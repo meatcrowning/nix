@@ -121,6 +121,12 @@ Item {
     readonly property color fgAccent: winActive ? Theme.accent : Theme.inactive
 
     // Live generation settings, seeded from the selected model's family.
+    readonly property var defaultSamplingPatch: ({
+        shift_start: 3.5, shift_end: 1.2, start_percent: 0.0,
+        end_percent: 0.5, curve: "ease_in", outside_window: "hold",
+        multiplier: 1.0
+    })
+
     property var gen: ({
         positive: "", negative: "", moss_layout: ({}),
         slg_single_layers: "22", slg_start_percent: 0.0, slg_end_percent: 1.0, moss_turbo_strength: 1.0,
@@ -152,9 +158,7 @@ Item {
         // registry._build_edit.
         editNoScale: true, editMegapixels: 1.5,
         negpip: false, modelSampling: false,
-        ms: ({ shift_start: 3.5, shift_end: 1.2, start_percent: 0.0,
-               end_percent: 0.5, curve: "ease_in", outside_window: "hold",
-               multiplier: 1.0 }),
+        ms: clone(defaultSamplingPatch),
         promptTransform: "none"
     })
 
@@ -277,6 +281,29 @@ Item {
     // LoRAs stay App-side (cleared per switch by selectModel) and the dropped
     // input image is deliberately one shared slot — neither lives in `gen`.
     property var genByModel: ({})
+    property bool modelSamplingOnly: false
+    property bool keepModelDraft: false
+
+    function pickModel(index) {
+        if (index === App.selectedIndex) return
+        keepModelDraft = modelSamplingOnly && defaultsFor !== ""
+        try {
+            App.selectModel(index)
+        } finally {
+            keepModelDraft = false
+        }
+    }
+
+    function withModelSampling(preset) {
+        var draft = clone(gen)
+        for (var field of App.modelSamplingFields) draft[field] = preset[field]
+        draft.multiple = preset.multiple
+        draft.promptTransform = preset.promptTransform
+        var size = App.dims(draft.aspectW + ":" + draft.aspectH, draft.megapixels, draft.multiple)
+        draft.width = size.width
+        draft.height = size.height
+        return draft
+    }
 
     // A deep-enough copy of the live `gen` to stash: `clone` is shallow, so the
     // nested `ms` block has to be copied too or a later setMs would reach into a
@@ -348,6 +375,12 @@ Item {
             var d = App.modelDefaults()
             if (d && d.promptTransform !== undefined) g.promptTransform = d.promptTransform
             if (d && d.multiple) g.multiple = d.multiple
+            if (keepModelDraft) {
+                g.ms = Object.assign({}, defaultSamplingPatch, d.model_sampling, saved.ms)
+                gen = withModelSampling(g)
+                if (root.restored) saveSoon.restart()
+                return
+            }
             var savedDims = App.dims(g.aspectW + ":" + g.aspectH, g.megapixels, g.multiple)
             restoreSize(g, Object.assign({}, g, savedDims))
             gen = g
@@ -395,14 +428,14 @@ Item {
         g.negpip = d.toggles && d.toggles.negpip === true
         g.modelSampling = d.toggles && d.toggles.model_sampling === true
         if (d.model_sampling) {
-            var m = clone(g.ms)
+            var m = clone(keepModelDraft ? defaultSamplingPatch : g.ms)
             for (var k in d.model_sampling) m[k] = d.model_sampling[k]
             g.ms = m
         }
         g.promptTransform = d.promptTransform
         var wh = App.dims(g.aspectW + ":" + g.aspectH, g.megapixels, g.multiple)
         g.width = wh.width; g.height = wh.height
-        gen = g
+        gen = keepModelDraft ? withModelSampling(g) : g
         if (root.restored) saveSoon.restart()
     }
 

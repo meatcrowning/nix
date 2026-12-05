@@ -81,6 +81,7 @@ class Engine:
         self.messages = collections.deque(maxlen=30)
         self.revision = 0
         self._restored = False
+        self._keep_model_draft = False
         self.sampling_expanded = prefs.get('unity.samplingExpanded') is not False
         width = prefs.get('unity.previewWidth')
         self.queue_height = max(36, min(1200, int(prefs.get('queue.height') or 200)))
@@ -140,9 +141,14 @@ class Engine:
         g.update(saved)
         from reference_timing import interval
         g.update(interval(saved))
+        if self._keep_model_draft:
+            draft = self.settings.copy()
+            draft.update({key: g[key] for key in c.modelSamplingFields})
+            g = draft
         self.settings = g
         self.resolve_dims()
-        g.update(controls_for_size(g['width'], g['height'], self.multiple, g))
+        if not self._keep_model_draft:
+            g.update(controls_for_size(g['width'], g['height'], self.multiple, g))
         if not self._restored:
             self._restored = True
             try:
@@ -426,7 +432,11 @@ class Engine:
             if index < 0:
                 raise ValueError('Model is no longer available')
             c.setMode('')
-            c.selectModel(index)
+            self._keep_model_draft = bool(self.model and request.get('samplingOnly') is True)
+            try:
+                c.selectModel(index)
+            finally:
+                self._keep_model_draft = False
         elif op == 'mode':
             c.setMode(request['name'])
         elif op == 'generate':

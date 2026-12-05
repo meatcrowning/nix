@@ -996,6 +996,12 @@ class Painter(QObject):
     curves = Property("QStringList", lambda self: self._curves, notify=optionsChanged)
     outsideWindows = Property("QStringList", lambda self: self._windows, notify=optionsChanged)
     selectedIndex = Property(int, lambda self: self._selected, notify=modelChanged)
+    modelSamplingFields = Property("QStringList", lambda self: [
+        "steps", "cfg", "denoise", "sampler_name", "scheduler",
+        "slg_single_layers", "slg_start_percent", "slg_end_percent",
+        "moss_turbo_strength", "krea_sampling", "krea_shift",
+        "negpip", "modelSampling", "ms",
+    ], constant=True)
     encoderName = Property(str, lambda self: self._enc_name, notify=modelChanged)
     vaeName = Property(str, lambda self: self._vae_name, notify=modelChanged)
     separatePairing = Property(bool, lambda self: bool(self._selected_family()) and

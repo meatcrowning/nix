@@ -29,6 +29,7 @@ Item {
     readonly property var gen: app ? app.gen : ({})
     readonly property color fgAccent: app ? app.fgAccent : Theme.accent
     readonly property bool winActive: app ? app.winActive : true
+    readonly property bool modelSamplingOnly: app && !comparisonMode ? app.modelSamplingOnly : false
 
     // Written from the inside (the drop wells' hover), read by the app's
     // Ctrl+V target picker — so it travels up rather than down.
@@ -36,6 +37,8 @@ Item {
     onHoveredWellChanged: if (app) app.hoveredWell = root.hoveredWell
 
     function set(key, value) { if (app) app.set(key, value) }
+    function setModelSamplingOnly(value) { if (app && !comparisonMode) app.modelSamplingOnly = value }
+    function pickModel(index) { if (app && !comparisonMode) app.pickModel(index) }
     function setMs(key, value) { if (app) app.setMs(key, value) }
     function setMany(patch) { if (app) app.setMany(patch) }
     function recomputeDims() { if (app) app.recomputeDims() }

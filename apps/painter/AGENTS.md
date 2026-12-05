@@ -373,6 +373,11 @@ model files. A mode selects a model, disables manual selection while active,
 and stays visible but disabled if unavailable. Restore mode after model rows
 arrive; do not replace the user's preference with the newest model.
 
+The Model section's “Switch model and sampling only” checkbox applies to manual
+model picks for the current window. It keeps the live draft and loads the
+target model's sampling settings. Pixel dimensions follow the target family's
+required multiple using the draft's aspect and pixel budget.
+
 `fingerprint.py` identifies tensors/headers instead of trusting filenames or
 GGUF architecture strings. Use current ComfyUI detection code when signals
 change. Structurally identical VAEs may need a hash/name fallback; LoRA matching

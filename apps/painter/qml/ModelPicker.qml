@@ -17,6 +17,15 @@ Panel {
     // with that model still selected.
     ModeSwitcher { width: parent.width }
 
+    CheckBox {
+        objectName: "modelSamplingOnly"
+        text: "Switch model and sampling only"
+        visible: !root.comparisonMode
+        enabled: App.mode === ""
+        checked: root.modelSamplingOnly
+        onToggled: root.setModelSamplingOnly(checked)
+    }
+
     Rectangle {
         width: parent.width
         height: 190
@@ -99,7 +108,7 @@ Panel {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: App.selectModel(index)
+                    onClicked: root.pickModel(index)
                 }
             }
         }

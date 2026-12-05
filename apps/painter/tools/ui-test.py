@@ -5510,6 +5510,33 @@ def test_moss(win, ctl, tmp):
         "diffusion_model.layers.0.proj.q.lora_up.weight": [3072, 1]})
     ctl.rescan()
     spin(150)
+    ctl.selectModelByName("moss-base-int8.safetensors")
+    from moss_layout import fresh
+    original = prop(APP, "gen")
+    size = ctl.dims("3:2", original["megapixels"], original["multiple"])
+    layout = fresh(size["width"], size["height"], "paper lantern")
+    layout["items"].append(dict(id="paper", label="object", box=[0.1, 0.1, 0.5, 0.5],
+                                caption="red paper", text=""))
+    APP.metaObject().invokeMethod(APP, "setMany", Q_ARG("QVariant", {
+        "positive": "paper lantern", "negative": "blur",
+        "seed": 42, "randomSeed": False, "aspectW": 3, "aspectH": 2,
+        "moss_layout": layout, "steps": 31, "count": 3, **size,
+    }))
+    base = prop(APP, "gen")
+    APP.setProperty("modelSamplingOnly", True)
+    APP.metaObject().invokeMethod(APP, "pickModel", Q_ARG("QVariant", ctl.models.index_of_name(opd.name)))
+    spin(150)
+    g = prop(APP, "gen")
+    check("sampling-only model switch keeps the draft", ctl.selectedName == opd.name and
+          all(g[key] == base[key] for key in ("positive", "negative", "seed", "randomSeed",
+                                             "aspectW", "aspectH", "width", "height",
+                                             "moss_layout", "count")))
+    APP.metaObject().invokeMethod(APP, "pickModel", Q_ARG("QVariant",
+                                  ctl.models.index_of_name("moss-base-int8.safetensors")))
+    check("sampling-only switch restores the target's saved sampler",
+          prop(APP, "gen")["steps"] == 31)
+    APP.metaObject().invokeMethod(APP, "setMany", Q_ARG("QVariant", original))
+    APP.setProperty("modelSamplingOnly", False)
     ctl.selectModelByName(opd.name)
     spin(150)
     g = prop(APP, "gen")

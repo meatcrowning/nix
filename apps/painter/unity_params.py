@@ -185,6 +185,8 @@ class ParameterForm(object):
                 renderer.set_property('width-chars', 10)
                 renderer.set_property('max-width-chars', 18)
         self.selectors.connect('size-allocate', self.arrange_selectors)
+        self.model_sampling_only = Gtk.CheckButton(label='Switch model and sampling only')
+        params.pack_start(self.model_sampling_only, False, False, 0)
         self.model_info = label('Looking for models…')
         self.model_info.set_line_wrap(True)
         self.model_info.set_no_show_all(True)
@@ -692,7 +694,8 @@ class ParameterForm(object):
 
     def model_changed(self, *_):
         if not self.loading and self.models.get_active_id():
-            self.send('select', save=True, name=self.models.get_active_id())
+            self.send('select', save=True, name=self.models.get_active_id(),
+                      samplingOnly=self.model_sampling_only.get_active())
 
     def mode_changed(self, *_):
         active = self.mode.get_active_iter()
@@ -791,6 +794,7 @@ class ParameterForm(object):
                 self.models.append(model['name'], model['name'])
         self.models.set_active_id(state['model'])
         self.models.set_sensitive(not state['mode'])
+        self.model_sampling_only.set_sensitive(not state['mode'])
         if old.get('modes') != state['modes']:
             self.mode_store.clear()
             self.mode_store.append(['', 'Choose a model', True])
@@ -878,6 +882,7 @@ class SnapshotForm(ParameterForm):
         self.source_info.set_text('\n'.join([p for p in [state['input'], state['last']] + state['references'] if p]))
         self.models.set_sensitive(False)
         self.mode.set_sensitive(False)
+        self.model_sampling_only.set_sensitive(False)
         self.model_info.set_visible(bool(self.model_info.get_text()))
         for writer in self.prompt_writers.values():
             writer['write'].set_sensitive(False)
