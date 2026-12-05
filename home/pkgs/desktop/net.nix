@@ -90,7 +90,10 @@ in
           # kwallet key. Verified by test-decryption
           # (`apps/pylib/tools/chromium-key-recover.py`): the real key is the
           # kwallet one, so name that backend and the session stops mattering.
-          commandLineArgs = "--password-store=kwallet6";
+          # Plasma refreshes dispatch a file-monitor callback that crashes
+          # Vivaldi inside Chromium's Qt 6 shim. Select the GTK toolkit for
+          # browser integration while keeping the existing KWallet backend.
+          commandLineArgs = "--password-store=kwallet6 --ui-toolkit=gtk";
         }).overrideAttrs (old: {
           postInstall = (old.postInstall or "") + ''
             ui="$out/opt/vivaldi/resources/vivaldi"
